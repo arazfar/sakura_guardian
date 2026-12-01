@@ -9,3 +9,5 @@ htmlcov/
 .runtime/
 *.sqlite
 *.sqlite3
+# generated knowledge-base artifacts (rebuilt by kb.ingest)
+data/
