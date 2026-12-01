@@ -2,14 +2,17 @@
 
 A local hackathon prototype that builds one independent SQLite knowledge graph
 per client. FastAPI search and neighborhood reads are scoped only by a verified
-bearer token. There is no chat, embedding, LLM, watcher, frontend, or deployment
-component.
+bearer token. There is no chat, LLM, watcher, frontend, or deployment component.
+
+`kb/` adds a second, document-level knowledge base per client (chunks,
+embeddings, keyword index) that the same API serves through
+`GET /knowledge/search`; see [Knowledge base search](#knowledge-base-search).
 
 ## Install
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Then, from
-the repository root, install exactly the locked environment (Python 3.10 or
-newer; `uv` can provision Python):
+the repository root, install exactly the locked environment (Python 3.11 to
+3.13; `uv` can provision Python):
 
 ```sh
 uv sync --frozen --group dev
@@ -110,6 +113,52 @@ Missing or malformed credentials and unknown tokens return 401. Client query
 parameters, path hints, custom client headers, and folder/database names are
 never used for authorization or graph selection.
 
+## Knowledge base search
+
+`kb/` builds a second graph per client from Japanese documents (emails,
+documents, chats and minutes as Markdown with YAML front-matter; see
+`brief.md`): chunks, embeddings and a keyword index. The API serves it under
+the same token scope as the reads above.
+
+Put one client's documents in a folder named after the client, build that
+client's knowledge base into the data root, and check it. This example uses the
+test fixtures as Acme's documents:
+
+```sh
+mkdir -p /tmp/sakura-documents
+cp -R tests/fixtures/corpus /tmp/sakura-documents/acme
+uv run --frozen python -m kb.ingest --root /tmp/sakura-documents --client acme \
+  --data "$SAKURA_DATA_DIR/knowledge"
+uv run --frozen python -m kb.check --client acme --data "$SAKURA_DATA_DIR/knowledge"
+```
+
+The first run downloads the embedding model (about 165 MB). To work offline,
+set `EMBED_BACKEND=hash` for the build **and** for `serve`: it is a keyword-like
+fallback, and a knowledge base is only searchable with the embedder it was
+built with.
+
+With the API running, ask a question as a role:
+
+```sh
+curl --fail --silent --show-error --get \
+  -H "Authorization: Bearer ${ACME_TOKEN}" \
+  --data-urlencode 'q=納期は？' --data-urlencode 'role=営業' \
+  'http://127.0.0.1:8000/knowledge/search'
+```
+
+- `GET /knowledge/search?q=...&role=...&k=8`: the `k` chunks (default 8, at
+  most 25) that best answer the question, from vector and keyword search fused
+  by reciprocal rank. Each result carries the chunk text, its character span in
+  the source document, the document's metadata, and its rank in each search.
+- `role` is `営業`, `技術` or `管理職` (also `sales`, `tech`, `manager`). It is
+  applied before ranking: a chunk of a document the role may not read is never
+  returned. An unknown or missing role is 422.
+- A client with no knowledge base, or one built with another embedding model,
+  gets a generic 503.
+
+The client still comes only from the token. The role does not: it is the
+brief's demo role selector, a filter the caller chooses, not an authorization.
+
 ## Test
 
 The pytest suite uses the real folder reader, importer, FastAPI routes,
@@ -144,6 +193,12 @@ and proof that an Acme rebuild leaves Harbor's database bytes unchanged.
   closed `acme`/`harbor` allowlist. `credentials.py` generates and verifies the
   token-to-client map on every request. `importer.py` rebuilds exactly one
   selected client.
+- `src/sakura_guardian/knowledge.py` is the only place the API touches `kb/`.
+  It opens `knowledge/<client>.sqlite` under the data root for the verified
+  client, read-only, and refuses a file built for another client. Building that
+  file is an operator step (`python -m kb.ingest`); unlike `source.py`, the
+  `kb` reader walks the document folder recursively and does not yet reject
+  symlinks.
 - `src/sakura_guardian/api.py` and `cli.py` are the user and operator entry
   points respectively. Only the CLI exposes graph rebuilds and client selection;
   the API accepts no client selector and opens only the verified client's

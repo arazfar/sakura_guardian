@@ -26,9 +26,8 @@ is required (a conflict question needs both of its chunks retrieved)::
 ``role`` defaults to 管理職. An ``expect`` pair is a document id and a substring
 of the chunk that answers the question. See tests/fixtures/golden.json.
 
-The ranks are per search: rank fusion belongs to the retrieval engine, so
-"in the top-k of one search" means the chunk is reachable, not that the fused
-top-k contains it.
+The ranks are per search, so "in the top-k of one search" means the chunk is
+reachable. It does not mean the fused top-k of ``kb.retrieve`` contains it.
 
 An operator tool, like ingest: it reads the whole file, whatever the access
 level (only the golden questions search as a role). It never writes.
@@ -54,9 +53,9 @@ from kb.chunker import chunk_document
 from kb.embedder import Embedder, get_embedder
 from kb.ingest import DEFAULT_DATA
 from kb.models import Chunk, Document
+from kb.retrieve import TOP_K
 from kb.store import GraphStore, chunk_node_id, doc_node_id, search_terms
 
-TOP_K = 8  # how many chunks the retrieval engine hands the LLM (brief.md, "Retrieval")
 DEFAULT_ROLE = "管理職"  # reads every access level in the policy
 
 # How far a stored vector may be from unit length, and its cosine from a fresh
