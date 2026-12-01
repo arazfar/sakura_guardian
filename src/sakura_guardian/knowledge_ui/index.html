@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>探す時間ゼロ retrieval test</title>
+<link rel="stylesheet" href="ui.css">
+<script src="ui.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="masthead">
+    <h1>探す時間ゼロ</h1>
+    <p lang="en">Ask one client's knowledge base a question and see which passages come back, in what order, and from where.</p>
+  </header>
+
+  <form id="ask" novalidate>
+    <div class="access" lang="en">
+      <label for="token">Client token</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" aria-describedby="token-hint">
+      <p class="hint" id="token-hint">Paste the output of <code>sakura-guardian credentials show acme</code>. The token decides whose documents are searched. It stays in this tab.</p>
+    </div>
+
+    <fieldset class="seals">
+      <legend lang="en">Ask as</legend>
+      <label class="seal"><input type="radio" name="role" value="営業" checked><span>営業</span></label>
+      <label class="seal"><input type="radio" name="role" value="技術"><span>技術</span></label>
+      <label class="seal seal-three"><input type="radio" name="role" value="管理職"><span>管理職</span></label>
+      <p class="hint" lang="en">Sales, engineering, manager. Only a manager can read manager-only documents.</p>
+    </fieldset>
+
+    <div class="question">
+      <label for="q" lang="en">Question</label>
+      <div class="question-line">
+        <input id="q" type="text" maxlength="200" autocomplete="off" placeholder="架空商事案件の納期は？">
+        <button type="submit" id="search" lang="en">Search</button>
+      </div>
+    </div>
+
+    <div class="examples">
+      <p class="hint" id="examples-label" lang="en">Demo questions</p>
+      <ul aria-labelledby="examples-label">
+        <li><button type="button" data-question="架空商事案件の納期は？">架空商事案件の納期は？</button></li>
+        <li><button type="button" data-question="顧客の電源要件は？">顧客の電源要件は？</button></li>
+        <li><button type="button" data-question="前回の会議の決定事項と次のアクションは？">前回の会議の決定事項と次のアクションは？</button></li>
+        <li><button type="button" data-question="保守契約の条件は誰に聞けばいい？">保守契約の条件は誰に聞けばいい？</button></li>
+        <li><button type="button" data-question="値引き率は？">値引き率は？</button></li>
+      </ul>
+    </div>
+  </form>
+
+  <p id="status" role="status" aria-live="polite" lang="en"></p>
+  <ol id="results"></ol>
+</main>
+</body>
+</html>

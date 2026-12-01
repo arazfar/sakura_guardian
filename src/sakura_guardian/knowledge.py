@@ -7,6 +7,10 @@ identity before anything real depends on it.
 
 A client's knowledge base is the file ``<data dir>/knowledge/<client>.sqlite``,
 built by the operator with ``python -m kb.ingest``. This module only reads it.
+
+``/knowledge/ui/`` is a static page for trying the search by hand. It holds no
+data and needs no token to load; the token typed into it travels only as the
+Authorization header of its search requests.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from kb.access import normalize_role
@@ -53,8 +58,32 @@ def knowledge_dir(settings: Settings) -> Path:
     return settings.data_dir / "knowledge"
 
 
+_TEST_PAGE_DIR = Path(__file__).with_name("knowledge_ui")
+
+# The page shows text taken from client documents, so it may load and call only
+# this server, run only its own script file, and never be framed or cached.
+_TEST_PAGE_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+class _TestPageFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers.update(_TEST_PAGE_HEADERS)
+        return response
+
+
 def add_knowledge_routes(app: FastAPI, settings: Settings, authenticated_client: Callable[..., str]) -> None:
-    """Register the knowledge-base reads, scoped by ``authenticated_client``."""
+    """Register the knowledge-base search, scoped by ``authenticated_client``, and its test page."""
+
+    app.mount("/knowledge/ui", _TestPageFiles(directory=_TEST_PAGE_DIR, html=True), name="knowledge-ui")
 
     @app.get("/knowledge/search", response_model=KnowledgeSearchResponse)
     def knowledge_search(

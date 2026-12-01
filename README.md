@@ -2,7 +2,8 @@
 
 A local hackathon prototype that builds one independent SQLite knowledge graph
 per client. FastAPI search and neighborhood reads are scoped only by a verified
-bearer token. There is no chat, LLM, watcher, frontend, or deployment component.
+bearer token. There is no chat, LLM, watcher, or deployment component, and no
+frontend beyond one static test page.
 
 `kb/` adds a second, document-level knowledge base per client (chunks,
 embeddings, keyword index) that the same API serves through
@@ -158,6 +159,15 @@ curl --fail --silent --show-error --get \
 
 The client still comes only from the token. The role does not: it is the
 brief's demo role selector, a filter the caller chooses, not an authorization.
+
+To try the search by hand, open <http://127.0.0.1:8000/knowledge/ui/> while the
+API is running. Paste a client token (`sakura-guardian credentials show acme`),
+pick a role, and ask. The page lists the passages in rank order with their
+source, date, rank in each search, and the time the request took; changing the
+role asks again. It is three static files that hold no data. The token is kept
+only in the page and sent only as the `Authorization` header, document text is
+written as text, never as HTML, and the page is served with a content security
+policy that allows nothing but its own script, stylesheet and this server.
 
 ## Test
 
