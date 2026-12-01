@@ -1,17 +1,20 @@
 [project]
 name = "sakura-guardian"
 version = "0.1.0"
-description = "Ask a question, find the passages in internal documents that answer it, show them with their sources"
+description = "A local, client-isolated knowledge graph prototype"
 readme = "README.md"
+# Narrowed from >=3.10: kb/ was built and locked for Python 3.11-3.13.
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "fastapi>=0.115,<1.0",
+    "pydantic>=2.9,<3.0",
+    "uvicorn>=0.30,<1.0",
+    # kb/: chunking, embeddings and the per-client graph store
     "huggingface-hub>=2.5.0",
     "numpy",
     "onnxruntime>=1.32.0",
     "pyyaml",
     "tokenizers>=0.23.3",
-    "uvicorn>=0.30,<1.0",
 ]
 
 [dependency-groups]
@@ -20,10 +23,21 @@ dev = [
     "pytest>=8,<10",
 ]
 
+[project.scripts]
+sakura-guardian = "sakura_guardian.cli:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# kb/ is installed next to sakura_guardian: the API imports it.
+packages = ["src/sakura_guardian", "kb"]
+
 [tool.pytest.ini_options]
-pythonpath = ["."]  # kb/ is imported from the repository root; it is not installed
+pythonpath = ["."]  # kb/ is imported from the repository root
 testpaths = ["tests"]
 addopts = "-q"
 markers = [
-    "model: needs the real embedding model (downloads it once); deselect with -m 'not model'",
+    "model: needs a real embedding model (downloads weights); deselect with -m 'not model'",
 ]
