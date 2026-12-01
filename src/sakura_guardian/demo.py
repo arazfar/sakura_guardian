@@ -1,4 +1,4 @@
-"""Deterministic input briefs for the local Acme and Harbor demonstration."""
+"""Deterministic input briefs and documents for the local Acme and Harbor demonstration."""
 
 from __future__ import annotations
 
@@ -10,8 +10,12 @@ from pathlib import Path
 from .config import CLIENT_NAMES, Settings
 
 
+# Sample documents, one folder per client, shipped inside the package.
+DEMO_DOCUMENTS = Path(__file__).with_name("demo_documents")
+
+
 class DemoSeedError(RuntimeError):
-    """Seeding would overwrite an edited brief or follow a symlink."""
+    """Seeding would overwrite an edited demo file or follow a symlink."""
 
 
 def _brief(project_id: str, project: str, owner_id: str, owner: str) -> bytes:
@@ -47,7 +51,7 @@ def _write_if_unchanged(path: Path, contents: bytes) -> None:
     if path.exists():
         if path.read_bytes() == contents:
             return
-        raise DemoSeedError(f"Refusing to overwrite an edited demo brief: {path}")
+        raise DemoSeedError(f"Refusing to overwrite an edited demo file: {path}")
 
     descriptor, temporary_name = tempfile.mkstemp(prefix=".seed-", dir=path.parent)
     try:
@@ -73,3 +77,12 @@ def seed_demo(settings: Settings) -> None:
         source_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
         for filename, contents in DEMO_FILES[client_name].items():
             _write_if_unchanged(source_dir / filename, contents)
+
+        documents_dir = settings.client(client_name).documents_dir
+        if documents_dir.is_symlink():
+            raise DemoSeedError(f"Refusing to seed a symlinked folder: {documents_dir}")
+        samples = DEMO_DOCUMENTS / client_name
+        for sample in sorted(samples.rglob("*.md")):
+            target = documents_dir / sample.relative_to(samples)
+            target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            _write_if_unchanged(target, sample.read_bytes())

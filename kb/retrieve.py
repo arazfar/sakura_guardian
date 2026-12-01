@@ -2,7 +2,7 @@
 
 Neither search alone is enough. Vectors find a passage that says the same thing
 in other words, or in another language; keywords find the exact term, number or
-name. Both filter by role in SQL before they rank (see ``kb.store``).
+name.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from kb.embedder import Embedder
 from kb.models import Passage
 from kb.store import Store
 
-TOP_K = 8  # how many passages a question gets (brief.md, "Retrieval")
+TOP_K = 5  # how many passages a question gets
 CANDIDATES = 30  # how deep each search is read before the two are fused
 RRF_K = 60  # the usual reciprocal-rank-fusion constant; damps the gap between top ranks
 
@@ -32,14 +32,13 @@ def fuse(rankings: Sequence[Sequence[str]]) -> list[str]:
     return sorted(scores, key=lambda chunk_id: (-scores[chunk_id], chunk_id))
 
 
-def hybrid_search(store: Store, query: str, role: str, embedder: Embedder, *, k: int = TOP_K) -> list[Passage]:
-    """The ``k`` passages that best answer ``query`` among those ``role`` may read.
+def hybrid_search(store: Store, query: str, embedder: Embedder, *, k: int = TOP_K) -> list[Passage]:
+    """The ``k`` passages in ``store`` that best answer ``query``.
 
     Raises ``ValueError`` if ``embedder`` is not the one the knowledge base was built with.
     """
     store.check_embedder(embedder.name)
     depth = max(k, CANDIDATES)
-    by_meaning = store.vector_search(embedder.embed_query(query), role, depth)
-    by_words = store.keyword_search(query, role, depth)
-    passages = [store.passage(chunk_id, role) for chunk_id in fuse([by_meaning, by_words])[:k]]
-    return [passage for passage in passages if passage is not None]  # none are: both searches filtered by role
+    by_meaning = store.vector_search(embedder.embed_query(query), depth)
+    by_words = store.keyword_search(query, depth)
+    return [store.passage(chunk_id) for chunk_id in fuse([by_meaning, by_words])[:k]]

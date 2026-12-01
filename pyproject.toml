@@ -9,7 +9,7 @@ dependencies = [
     "fastapi>=0.115,<1.0",
     "pydantic>=2.9,<3.0",
     "uvicorn>=0.30,<1.0",
-    # kb/: chunking, embeddings and the per-client graph store
+    # kb/: chunking, embeddings and the knowledge-base file
     "huggingface-hub>=2.5.0",
     "numpy",
     "onnxruntime>=1.32.0",

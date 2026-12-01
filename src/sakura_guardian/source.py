@@ -16,6 +16,24 @@ class SourceReadError(RuntimeError):
     """A scoped source folder or one of its files cannot be read safely."""
 
 
+def refuse_symlinks(folder: Path) -> None:
+    """Raise unless ``folder`` is a real directory with no symlink at any depth.
+
+    The knowledge build reads a client's documents folder by path, so a symlink
+    in it could pull in a file from outside that client's folder.
+    """
+
+    if folder.is_symlink():
+        raise SourceReadError("The documents folder must not be a symlink")
+    if not folder.is_dir():
+        raise SourceReadError("The documents folder cannot be opened")
+    for entry in folder.rglob("*"):
+        if entry.is_symlink():
+            raise SourceReadError(
+                f"Documents entry is a symlink: {entry.relative_to(folder)}"
+            )
+
+
 def read_local_folder(folder: Path) -> Iterator[tuple[str, bytes]]:
     """Yield ``(relative filename, bytes)`` for a flat, non-symlinked folder.
 

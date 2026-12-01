@@ -16,6 +16,7 @@ Vectors from different embedders are not comparable. The store records
 
 from __future__ import annotations
 
+import functools
 import os
 import unicodedata
 import zlib
@@ -144,8 +145,12 @@ class OnnxEmbedder:
 
 
 def get_embedder() -> Embedder:
-    """The real model, or the hash embedder when ``EMBED_BACKEND=hash``."""
-    backend = (os.environ.get("EMBED_BACKEND") or "local").strip().lower()
+    """The real model, or the hash embedder when ``EMBED_BACKEND=hash``. Loaded once per process."""
+    return _load((os.environ.get("EMBED_BACKEND") or "local").strip().lower())
+
+
+@functools.cache
+def _load(backend: str) -> Embedder:
     if backend == "hash":
         return HashEmbedder()
     if backend == "local":

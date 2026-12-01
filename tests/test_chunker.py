@@ -13,8 +13,9 @@ import yaml
 
 from kb.chunker import chunk_document
 from kb.models import REQUIRED_FRONT_MATTER, Chunk, Document
+from sakura_guardian.demo import DEMO_DOCUMENTS
 
-CORPUS = Path(__file__).parent / "fixtures" / "corpus"
+CORPUS = DEMO_DOCUMENTS / "acme"
 FIXTURE_IDS = [
     "CHT-20261119-01",
     "EML-20261112-02",
@@ -56,9 +57,7 @@ def make_doc(body: str, source: str = "document", **overrides) -> Document:
         doc_type=source,
         date="2026-11-01",
         author="田中 美咲",
-        author_role="技術",
         project="架空商事 GPUサーバ導入案件",
-        access="all",
         title="DOC-1",
         body=body,
         path="x/DOC-1.md",

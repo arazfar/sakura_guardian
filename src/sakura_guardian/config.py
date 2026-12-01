@@ -17,8 +17,10 @@ class UnknownClientError(ValueError):
 @dataclass(frozen=True)
 class ClientPaths:
     name: str
-    source_dir: Path
+    source_dir: Path  # project briefs (JSON) -> the project graph
     database_path: Path
+    documents_dir: Path  # documents (Markdown) -> the knowledge base
+    knowledge_path: Path
 
 
 @dataclass(frozen=True)
@@ -49,4 +51,6 @@ class Settings:
             name=name,
             source_dir=self.data_dir / "sources" / name,
             database_path=self.data_dir / "databases" / f"{name}.sqlite3",
+            documents_dir=self.data_dir / "documents" / name,
+            knowledge_path=self.data_dir / "knowledge" / f"{name}.sqlite",
         )

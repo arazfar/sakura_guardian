@@ -22,9 +22,10 @@ import pytest
 
 from kb import embedder as emb
 from kb.embedder import Embedder, HashEmbedder, OnnxEmbedder, get_embedder
+from sakura_guardian.demo import DEMO_DOCUMENTS
 
 REPO = Path(__file__).resolve().parents[1]
-CORPUS = REPO / "tests" / "fixtures" / "corpus"
+CORPUS = DEMO_DOCUMENTS / "acme"
 
 DISCOUNT = "標準価格からの値引き率は最大12%まで承認する。"
 DELIVERY = "納期は2027年2月15日とすることで合意した。"
@@ -34,6 +35,14 @@ MAINTENANCE = "社内ポータルの検証環境をメンテナンスのため�
 @pytest.fixture
 def hash_embedder() -> Embedder:
     return HashEmbedder()
+
+
+@pytest.fixture
+def nothing_loaded():
+    """``get_embedder`` keeps what it loaded for the life of the process: start each test without it."""
+    emb._load.cache_clear()
+    yield
+    emb._load.cache_clear()
 
 
 def fixture_passages() -> list[tuple[str, str]]:
@@ -123,18 +132,19 @@ def test_hash_finds_fixture_passage_for_a_japanese_query(hash_embedder):
 # --------------------------------------------------------------------------
 
 
-def test_the_environment_can_choose_the_hash_embedder(monkeypatch):
+def test_the_environment_can_choose_the_hash_embedder_and_it_is_loaded_once(monkeypatch, nothing_loaded):
     monkeypatch.setenv("EMBED_BACKEND", "hash")
     assert isinstance(get_embedder(), HashEmbedder)
+    assert get_embedder() is get_embedder()
 
 
-def test_an_unknown_backend_fails_loudly(monkeypatch):
+def test_an_unknown_backend_fails_loudly(monkeypatch, nothing_loaded):
     monkeypatch.setenv("EMBED_BACKEND", "magic")
     with pytest.raises(ValueError, match="magic"):
         get_embedder()
 
 
-def test_the_default_does_not_fall_back_to_hash_when_the_model_is_unavailable(monkeypatch):
+def test_the_default_does_not_fall_back_to_hash_when_the_model_is_unavailable(monkeypatch, nothing_loaded):
     def unavailable(*args, **kwargs):
         raise OSError("no network")
 

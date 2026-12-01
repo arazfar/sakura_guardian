@@ -1,13 +1,13 @@
-import logging
 from pathlib import Path
 
 import pytest
 
 from kb.metadata import MetadataError, load_corpus, parse_document
 from kb.models import REQUIRED_FRONT_MATTER
+from sakura_guardian.demo import DEMO_DOCUMENTS
 
 FIXTURES = Path(__file__).parent / "fixtures"
-CORPUS = FIXTURES / "corpus"
+CORPUS = DEMO_DOCUMENTS / "acme"
 BAD_CORPUS = FIXTURES / "metadata" / "bad_corpus"
 
 FRONT_MATTER = {
@@ -16,9 +16,7 @@ FRONT_MATTER = {
     "doc_type": "email",
     "date": "2026-11-10",
     "author": "佐藤 健",
-    "author_role": "営業",
     "project": "テスト案件",
-    "access": "all",
 }
 
 
@@ -50,10 +48,8 @@ def test_fixture_corpus_loads_sorted_by_id():
     by_id = {doc.id: doc for doc in docs}
     assert {doc.source for doc in docs} == {"email", "document", "chat", "minutes"}
     assert by_id["MIN-20261110-01"].date == "2026-11-10"
-    assert by_id["MEM-20261120-01"].access == "manager"
     assert by_id["MEM-20261120-01"].doc_type == "memo"
     assert by_id["EML-20261118-01"].author == "佐藤 健"
-    assert by_id["EML-20261118-01"].author_role == "営業"
     assert by_id["EML-20261112-02"].project == "社内ポータル刷新"
     assert by_id["SPC-20261105-01"].path == "documents/SPC-20261105-01.md"
 
@@ -103,7 +99,7 @@ def test_load_reports_every_problem_file_at_once():
         "no_front_matter.md",
         "nested/dup_b.md",
     }
-    assert "author" in by_path["missing_key.md"][0] and "access" in by_path["missing_key.md"][0]
+    assert "author" in by_path["missing_key.md"][0] and "project" in by_path["missing_key.md"][0]
     assert "date" in by_path["bad_date.md"][0]
     assert "source" in by_path["bad_source.md"][0]
     assert "front-matter" in by_path["no_front_matter.md"][0]
@@ -130,11 +126,11 @@ def test_each_required_key_is_enforced(tmp_path, key):
 
 
 def test_one_file_reports_all_of_its_problems(tmp_path):
-    path = write_doc(tmp_path, date="someday", source="wiki", access=None)
+    path = write_doc(tmp_path, date="someday", source="wiki", project=None)
     with pytest.raises(MetadataError) as excinfo:
         parse_document(path, tmp_path)
     text = str(excinfo.value)
-    assert "access" in text and "date" in text and "source" in text
+    assert "project" in text and "date" in text and "source" in text
     assert len(excinfo.value.problems) == 3
 
 
@@ -170,10 +166,9 @@ def test_source_spellings_are_normalised(tmp_path, written, expected):
 
 
 def test_values_are_coerced_to_str_as_written(tmp_path):
-    doc = parse_document(write_doc(tmp_path, id="0123", project="2027", access=" Manager "), tmp_path)
+    doc = parse_document(write_doc(tmp_path, id="0123", project="2027"), tmp_path)
     assert doc.id == "0123"  # not re-typed to an int
     assert doc.project == "2027"
-    assert doc.access == "manager"
     assert all(isinstance(getattr(doc, key), str) for key in REQUIRED_FRONT_MATTER)
 
 
@@ -237,9 +232,10 @@ def test_empty_corpus_is_an_empty_list(tmp_path):
     assert load_corpus(tmp_path) == []
 
 
-def test_unknown_access_level_loads_but_warns(tmp_path, caplog):
-    write_doc(tmp_path, access="confidential")
-    with caplog.at_level(logging.WARNING, logger="kb.metadata"):
-        docs = load_corpus(tmp_path)
-    assert docs[0].access == "confidential"
-    assert "confidential" in caplog.text and "no role can read" in caplog.text
+def test_keys_the_knowledge_base_does_not_use_are_accepted_and_change_nothing(tmp_path):
+    # There is no per-document access rule: "access: manager" restricts nothing.
+    plain = parse_document(write_doc(tmp_path), tmp_path)
+    marked = parse_document(write_doc(tmp_path, access="manager", author_role="管理職"), tmp_path)
+    assert marked.extra == {"access": "manager", "author_role": "管理職"}
+    assert (marked.id, marked.title, marked.body) == (plain.id, plain.title, plain.body)
+    assert not hasattr(marked, "access")

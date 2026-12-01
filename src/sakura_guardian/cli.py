@@ -10,11 +10,11 @@ from collections.abc import Sequence
 import uvicorn
 
 from .api import create_app
-from .config import CLIENT_NAMES, Settings, UnknownClientError
+from .config import CLIENT_NAMES, Settings
 from .credentials import CredentialError, create_credentials, token_for_client
 from .demo import DemoSeedError, seed_demo
 from .extraction import ExtractionError
-from .importer import rebuild_client
+from .importer import rebuild_client, rebuild_knowledge
 from .source import SourceReadError
 
 
@@ -37,15 +37,45 @@ def _parser() -> argparse.ArgumentParser:
     show = credential_commands.add_parser("show", help="Print one operator token")
     show.add_argument("client", choices=CLIENT_NAMES)
 
-    demo = commands.add_parser("demo", help="Seed deterministic local demo briefs")
-    demo.add_subparsers(dest="demo_command", required=True).add_parser("seed")
+    demo = commands.add_parser("demo", help="Seed or start the local demo")
+    demo_commands = demo.add_subparsers(dest="demo_command", required=True)
+    demo_commands.add_parser("seed", help="Place the demo briefs and documents")
+    start = demo_commands.add_parser(
+        "start", help="Seed, build both clients, print the tokens, then serve"
+    )
+    start.add_argument("--port", type=int, default=8000)
 
-    build = commands.add_parser("build", help="Rebuild exactly one client's graph")
+    build = commands.add_parser(
+        "build", help="Rebuild exactly one client's graph and knowledge base"
+    )
     build.add_argument("client", choices=CLIENT_NAMES)
 
     serve = commands.add_parser("serve", help="Serve loopback-only HTTP reads")
     serve.add_argument("--port", type=int, default=8000)
     return parser
+
+
+def _build(settings: Settings, client_name: str) -> str:
+    """Rebuild one client's project graph and knowledge base; say what was built."""
+
+    client = settings.client(client_name)
+    graph = rebuild_client(client)
+    documents, passages = rebuild_knowledge(client)
+    source_count = sum(len(sources) for sources in graph.edges.values())
+    return (
+        f"Built {client_name}: {len(graph.nodes)} nodes, "
+        f"{len(graph.edges)} edges, {source_count} edge sources; "
+        f"{documents} documents, {passages} passages"
+    )
+
+
+def _serve(settings: Settings, port: int) -> None:
+    uvicorn.run(
+        create_app(settings),
+        host="127.0.0.1",
+        port=port,
+        proxy_headers=False,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -68,25 +98,26 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "demo":
             seed_demo(settings)
-            print("Seeded Acme and Harbor demo briefs")
+            print("Seeded Acme and Harbor demo briefs and documents")
+            if args.demo_command == "seed":
+                return 0
+            if not settings.credentials_path.exists():
+                create_credentials(settings.credentials_path)
+            for client in CLIENT_NAMES:
+                print(_build(settings, client))
+            print(f"\nOpen http://127.0.0.1:{args.port}/ and paste one of these tokens:")
+            for client in CLIENT_NAMES:
+                token = token_for_client(settings.credentials_path, client)
+                print(f"{client}: {token}", flush=True)
+            _serve(settings, args.port)
             return 0
 
         if args.command == "build":
-            graph = rebuild_client(settings.client(args.client))
-            source_count = sum(len(sources) for sources in graph.edges.values())
-            print(
-                f"Built {args.client}: {len(graph.nodes)} nodes, "
-                f"{len(graph.edges)} edges, {source_count} edge sources"
-            )
+            print(_build(settings, args.client))
             return 0
 
         if args.command == "serve":
-            uvicorn.run(
-                create_app(settings),
-                host="127.0.0.1",
-                port=args.port,
-                proxy_headers=False,
-            )
+            _serve(settings, args.port)
             return 0
     except (
         CredentialError,
@@ -94,7 +125,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ExtractionError,
         OSError,
         SourceReadError,
-        UnknownClientError,
+        ValueError,  # a document with bad front-matter, an unknown client or embedder
         sqlite3.Error,
     ) as exc:
         parser.exit(1, f"error: {exc}\n")

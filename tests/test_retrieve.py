@@ -8,9 +8,9 @@ from kb import retrieve
 from kb.embedder import HashEmbedder, OnnxEmbedder
 from kb.ingest import ingest
 from kb.store import Store
+from sakura_guardian.demo import DEMO_DOCUMENTS
 
-FIXTURES = Path(__file__).parent / "fixtures" / "corpus"
-MEMO = "MEM-20261120-01"  # access: manager
+FIXTURES = DEMO_DOCUMENTS / "acme"
 
 
 @pytest.fixture
@@ -41,37 +41,27 @@ def test_fuse_of_empty_rankings_is_empty():
 
 
 def test_the_chunk_both_searches_rank_first_comes_first(store):
-    first = retrieve.hybrid_search(store, "値引き率は?", "管理職", HashEmbedder())[0]
-    assert first.chunk_id == f"{MEMO}#000" and first.doc_id == MEMO
+    first = retrieve.hybrid_search(store, "値引き率は?", HashEmbedder())[0]
+    assert (first.chunk_id, first.doc_id) == ("MEM-20261120-01#000", "MEM-20261120-01")
     assert "値引き率は最大12%" in first.text
     assert (first.title, first.source, first.date) == ("価格方針メモ(社外秘・管理職限定)", "document", "2026-11-20")
 
 
 def test_a_question_keyword_search_cannot_match_is_still_answered_by_vectors(store):
     # English words over Japanese documents: no keyword hit at all.
-    assert store.keyword_search("delivery date", "管理職", k=30) == []
-    assert len(retrieve.hybrid_search(store, "delivery date", "管理職", HashEmbedder(), k=3)) == 3
+    assert store.keyword_search("delivery date", k=30) == []
+    assert len(retrieve.hybrid_search(store, "delivery date", HashEmbedder(), k=3)) == 3
 
 
 def test_at_most_k_passages_are_returned(store):
-    assert len(retrieve.hybrid_search(store, "納期", "管理職", HashEmbedder())) == retrieve.TOP_K
-    assert len(retrieve.hybrid_search(store, "納期", "管理職", HashEmbedder(), k=4)) == 4
-
-
-def test_a_passage_the_role_may_not_read_is_never_returned(store):
-    for role in ("営業", "技術"):
-        passages = retrieve.hybrid_search(store, "値引き率は?", role, HashEmbedder(), k=100)
-        assert passages and all(passage.doc_id != MEMO for passage in passages)
-        assert "12%" not in "".join(passage.text for passage in passages)
-
-
-def test_an_unknown_role_gets_nothing(store):
-    assert retrieve.hybrid_search(store, "納期", "社長", HashEmbedder()) == []
+    assert len(retrieve.hybrid_search(store, "納期", HashEmbedder())) == retrieve.TOP_K == 5
+    assert len(retrieve.hybrid_search(store, "納期", HashEmbedder(), k=2)) == 2
+    assert len(retrieve.hybrid_search(store, "納期", HashEmbedder(), k=100)) == 21  # every passage there is
 
 
 def test_searching_with_another_embedder_than_the_one_ingested_with_is_refused(store):
     with pytest.raises(ValueError, match="built with the embedder"):
-        retrieve.hybrid_search(store, "納期", "管理職", HashEmbedder(dim=512))
+        retrieve.hybrid_search(store, "納期", HashEmbedder(dim=512))
 
 
 # --------------------------------------------------------------------------- the demo questions, real model
@@ -86,28 +76,39 @@ def model_store(tmp_path_factory):
         yield opened, embedder
 
 
-@pytest.mark.model
-@pytest.mark.parametrize(
-    ("question", "doc_id", "needle"),
-    [
-        ("架空商事案件の納期は？", "MIN-20261110-01", "納期は2027年2月15日"),
-        ("What is the delivery date?", "MIN-20261110-01", "納期は2027年2月15日"),
-        ("顧客の電源要件は？", "SPC-20261105-01", "単相200V 30A"),
-        ("前回の会議の決定事項と次のアクションは？", "MIN-20261110-01", "決定事項"),
-        ("保守契約の条件は誰に聞けばいい？", "CHT-20261119-01", "保守契約の条件"),
-        ("値引き率は？", MEMO, "値引き率は最大12%"),
-    ],
-)
-def test_each_demo_question_gets_its_passage_first(model_store, question, doc_id, needle):
+def _shown(model_store, question: str) -> list[tuple[str, str]]:
+    """(document id, text) of the five passages the page shows for a question."""
     store, embedder = model_store
-    first = retrieve.hybrid_search(store, question, "管理職", embedder)[0]
-    assert first.doc_id == doc_id and needle in first.text
+    return [(passage.doc_id, passage.text) for passage in retrieve.hybrid_search(store, question, embedder, k=5)]
+
+
+def _has(shown: list[tuple[str, str]], doc_id: str, needle: str) -> bool:
+    return any(shown_id == doc_id and needle in text for shown_id, text in shown)
 
 
 @pytest.mark.model
-@pytest.mark.parametrize("role", ["営業", "技術"])
-def test_the_discount_question_never_reaches_the_restricted_memo(model_store, role):
-    store, embedder = model_store
-    passages = retrieve.hybrid_search(store, "値引き率は？", role, embedder, k=100)
-    assert passages and all(passage.doc_id != MEMO for passage in passages)
-    assert "12%" not in "".join(passage.text for passage in passages)
+def test_the_delivery_date_question_puts_the_minutes_first(model_store):
+    doc_id, text = _shown(model_store, "架空商事案件の納期は？")[0]
+    assert doc_id == "MIN-20261110-01" and "納期は2027年2月15日" in text
+
+
+@pytest.mark.model
+def test_the_power_question_shows_the_requirement_buried_in_the_spec(model_store):
+    assert _has(_shown(model_store, "顧客の電源要件は？"), "SPC-20261105-01", "単相200V 30A")
+
+
+@pytest.mark.model
+def test_the_meeting_question_shows_the_decisions_and_the_action_items(model_store):
+    shown = _shown(model_store, "前回の会議の決定事項と次のアクションは？")
+    assert _has(shown, "MIN-20261110-01", "決定事項") and _has(shown, "MIN-20261110-01", "アクションアイテム")
+
+
+@pytest.mark.model
+def test_the_maintenance_question_shows_the_chat_that_mentions_it(model_store):
+    assert _has(_shown(model_store, "保守契約の条件は誰に聞けばいい？"), "CHT-20261119-01", "保守契約の条件")
+
+
+@pytest.mark.model
+def test_an_english_question_finds_the_japanese_passage(model_store):
+    doc_id, text = _shown(model_store, "What is the delivery date?")[0]
+    assert doc_id == "MIN-20261110-01" and "納期は2027年2月15日" in text

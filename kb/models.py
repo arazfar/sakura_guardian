@@ -17,9 +17,7 @@ REQUIRED_FRONT_MATTER = (
     "doc_type",
     "date",
     "author",
-    "author_role",
     "project",
-    "access",
 )
 
 
@@ -32,9 +30,7 @@ class Document:
     doc_type: str  # e.g. "email", "minutes", "chat", "proposal", "spec", "memo"
     date: str  # ISO 8601 calendar date, "YYYY-MM-DD"
     author: str
-    author_role: str
     project: str
-    access: str  # who may read it: "all" or "manager" (see kb/access.py)
     title: str  # front-matter `title`, else first heading / subject, else id
     body: str  # everything after the front-matter block, byte-for-byte
     path: str  # POSIX path relative to the folder that was ingested

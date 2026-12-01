@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as _dt
-import logging
 import re
 import unicodedata
 from pathlib import Path
@@ -11,10 +10,7 @@ from typing import Any
 
 import yaml
 
-from kb.access import ACCESS_LEVELS, normalize_access
 from kb.models import REQUIRED_FRONT_MATTER, Document
-
-logger = logging.getLogger(__name__)
 
 SOURCES: tuple[str, ...] = ("email", "document", "chat", "minutes")
 
@@ -180,8 +176,6 @@ def parse_document(path: Path, corpus_root: Path) -> Document:
             reasons.append(f"unknown source {fields['source']!r} (use one of: {', '.join(SOURCES)})")
         else:
             fields["source"] = source
-    if "access" in fields:
-        fields["access"] = normalize_access(fields["access"])
 
     if reasons:
         raise MetadataError([(rel, reason) for reason in reasons])
@@ -228,12 +222,4 @@ def load_corpus(corpus_root: Path) -> list[Document]:
     if problems:
         raise MetadataError(problems)
 
-    docs = sorted(by_id.values(), key=lambda doc: doc.id)
-    for doc in docs:
-        if doc.access not in ACCESS_LEVELS:
-            logger.warning(
-                "%s: access level %r is not in the access policy, so no role can read this document",
-                doc.path,
-                doc.access,
-            )
-    return docs
+    return sorted(by_id.values(), key=lambda doc: doc.id)
