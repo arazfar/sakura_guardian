@@ -18,8 +18,9 @@ const CITED_HINT = "回答の根拠となった箇所を、資料からそのま
 const $ = (id) => document.getElementById(id);
 
 // Kept in memory only. `token` is the last one the server accepted; `synthesis` is whether the
-// server writes answers; the rest is what to repeat when the token changes to another client's.
-const state = { token: "", synthesis: false, question: "", lookup: "", nodeId: "" };
+// server writes answers; `awaiting` is a question asked before any token was accepted; the rest
+// is what to repeat when the token changes to another client's.
+const state = { token: "", synthesis: false, awaiting: null, question: "", lookup: "", nodeId: "" };
 let nodes = []; // the last node search, for "back to results"
 
 function el(tag, className, text) {
@@ -41,8 +42,10 @@ function problem(status, notLoaded) {
   return "サーバーがエラー（" + status + "）を返しました。もう一度お試しください。";
 }
 
-// Only the newest reply of each kind is used, and none asked with a token that is no longer
-// current: a slow answer for the previous client can never land under the new banner.
+// A token check and a graph lookup share one slot each, so only their newest reply is used.
+// A question lands in its own turn of the conversation, so every current reply is used — but
+// none asked with a token that is no longer current: a slow answer for the previous client
+// can never land under the new banner.
 const newest = {};
 async function get(kind, path, token = state.token, send = null) {
   const turn = (newest[kind] = (newest[kind] || 0) + 1);
@@ -62,7 +65,7 @@ async function get(kind, path, token = state.token, send = null) {
   } catch (error) {
     status = 0;
   }
-  const current = turn === newest[kind] && (kind === "me" || token === state.token);
+  const current = (kind === "ask" || turn === newest[kind]) && (kind === "me" || token === state.token);
   return current ? { status, body } : null;
 }
 
@@ -88,17 +91,22 @@ async function checkToken() {
     state.token = "";
     state.synthesis = false;
     showScope(!candidate ? "idle" : reply.status === 401 ? "wrong" : "offline");
-    $("answer").hidden = true; // nothing of the previous client stays on the page
-    $("passages").replaceChildren();
+    startConversation(); // nothing of the previous client stays on the page
     showGraph("");
     return;
   }
   state.token = candidate;
   state.synthesis = reply.body.answer === true;
   showScope("ok", reply.body.client);
+  startConversation(); // a new token is a new conversation: only this client's, from scratch
   // The demo's key moment: the same question and the same lookup, now for this client.
   if (state.question) ask(state.question);
   if (state.lookup) lookup(state.lookup, state.nodeId);
+}
+
+function startConversation() {
+  state.awaiting = null;
+  $("conversation").replaceChildren();
 }
 
 // ---- Ask
@@ -122,45 +130,83 @@ function passage(hit) {
   return item;
 }
 
+// ---- Ask: the conversation piles up, one turn per question and its answer
+
+function addTurn(question) {
+  const turn = $("turn").content.firstElementChild.cloneNode(true);
+  turn.dataset.question = question;
+  turn.querySelector(".bubble").textContent = question;
+  $("conversation").append(turn);
+  turn.scrollIntoView({ block: "end" }); // the new question comes into view
+  return turn;
+}
+
+// Each reply lands in its own turn, so none replaces an earlier one any more;
+// only the view follows: it scrolls to the newest exchange while the reader is at the bottom.
+function followReply() {
+  const thread = $("thread");
+  if (thread.clientHeight === 0) {
+    window.scrollTo({ top: document.documentElement.scrollHeight }); // the page itself scrolls
+    return;
+  }
+  if (thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120) thread.scrollTop = thread.scrollHeight;
+}
+
+function setStatus(turn, text, isProblem = false) {
+  const status = turn.querySelector(".status");
+  status.textContent = text;
+  status.classList.toggle("problem", isProblem);
+}
+
 // The written answer: its text, its 決定事項 and 注意点, and the passages it rests on.
-function showAnswer(body, started) {
-  $("synth-text").textContent = body.answer;
-  $("synthesis").hidden = !body.answer;
-  $("decisions").replaceChildren(...body.decisions.map((text) => el("li", "", text)));
-  $("decisions-block").hidden = body.decisions.length === 0;
-  $("cautions").replaceChildren(...body.cautions.map((text) => el("li", "", text)));
-  $("cautions-block").hidden = body.cautions.length === 0;
-  $("hint").textContent = CITED_HINT;
-  $("passages").replaceChildren(...body.citations.map(passage));
-  if (!body.answer && body.citations.length === 0) return say("ask-status", NOTHING_FOUND, true);
-  say("ask-status", body.citations.length + "件 · " + Math.round(performance.now() - started) + " ms");
+function showAnswer(turn, body, started) {
+  turn.querySelector(".synth-text").textContent = body.answer;
+  turn.querySelector(".synthesis").hidden = !body.answer;
+  turn.querySelector(".decisions").replaceChildren(...body.decisions.map((text) => el("li", "", text)));
+  turn.querySelector(".decisions-block").hidden = body.decisions.length === 0;
+  turn.querySelector(".cautions").replaceChildren(...body.cautions.map((text) => el("li", "", text)));
+  turn.querySelector(".cautions-block").hidden = body.cautions.length === 0;
+  turn.querySelector(".hint").textContent = CITED_HINT;
+  turn.querySelector(".passages").replaceChildren(...body.citations.map(passage));
+  followReply();
+  if (!body.answer && body.citations.length === 0) return setStatus(turn, NOTHING_FOUND, true);
+  setStatus(turn, body.citations.length + "件 · " + Math.round(performance.now() - started) + " ms");
 }
 
 async function ask(question) {
   state.question = question;
-  $("question").textContent = question;
-  $("question").hidden = false;
-  if (!state.token) return $("token").focus(); // asked again as soon as a token is accepted
-  $("answer").hidden = false;
-  $("synthesis").hidden = true;
-  $("passages").replaceChildren();
+  const awaiting = state.awaiting; // a question asked before any token was accepted
+  state.awaiting = null;
+  let turn;
+  if (awaiting && awaiting.dataset.question === question) turn = awaiting; // its token has arrived
+  else {
+    if (awaiting) awaiting.remove(); // never answered without a token: replaced by this question
+    turn = addTurn(question);
+  }
+  if (!state.token) {
+    state.awaiting = turn;
+    return $("token").focus(); // asked again as soon as a token is accepted
+  }
+  turn.querySelector(".answer").hidden = false;
+  setStatus(turn, state.synthesis ? "回答を生成中…" : "検索中…");
   const started = performance.now();
   if (state.synthesis) {
-    say("ask-status", "回答を生成中…");
     const written = await get("ask", "/knowledge/answer", state.token, { question });
-    if (written && written.status === 200) return showAnswer(written.body, started);
-    // Any other reply falls through to the passages below, as the page shows them without the feature.
-    if (written && written.status !== 503) return say("ask-status", problem(written.status, NO_DOCUMENTS), true);
+    if (written) {
+      if (written.status === 200) return showAnswer(turn, written.body, started);
+      if (written.status !== 503) return setStatus(turn, problem(written.status, NO_DOCUMENTS), true);
+    } else return;
+    // Not configured any more, or the model did not answer: fall back to the passages below.
   }
-  say("ask-status", "検索中…");
   const reply = await get("ask", "/knowledge/search?" + new URLSearchParams({ q: question, k: 5 }));
   if (!reply) return;
-  if (reply.status !== 200) return say("ask-status", problem(reply.status, NO_DOCUMENTS), true);
+  if (reply.status !== 200) return setStatus(turn, problem(reply.status, NO_DOCUMENTS), true);
   const hits = reply.body.results.slice(0, 5);
-  if (hits.length === 0) return say("ask-status", NOTHING_FOUND, true);
-  $("hint").textContent = RAW_HINT;
-  $("passages").replaceChildren(...hits.map(passage));
-  say("ask-status", hits.length + "件 · " + Math.round(performance.now() - started) + " ms");
+  if (hits.length === 0) return setStatus(turn, NOTHING_FOUND, true);
+  turn.querySelector(".hint").textContent = RAW_HINT;
+  turn.querySelector(".passages").replaceChildren(...hits.map(passage));
+  followReply();
+  setStatus(turn, hits.length + "件 · " + Math.round(performance.now() - started) + " ms");
 }
 
 // ---- Graph

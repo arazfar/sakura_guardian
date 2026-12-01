@@ -43,7 +43,8 @@ embedding model (about 165 MB).
 2. Click a question, for example 顧客の電源要件は？. The passages appear with
    their source: kind, document title, date. With the ai& API configured
    (see Options), the answer the model wrote from them appears above, with its
-   決定事項 and 注意点.
+   決定事項 and 注意点. Questions and answers pile up like a chat; switching
+   to another client's token starts the conversation over.
 3. In グラフ, search `Atlas` and click it: `—OWNED_BY→ Mira Chen`, 出典: `atlas.json`.
 4. Paste **Harbor's** token over Acme's. The same question and the same lookup
    are asked again: the owner is now Noah Reed, and the passages come from

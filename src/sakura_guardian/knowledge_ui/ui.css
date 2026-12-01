@@ -99,6 +99,11 @@ input::placeholder { color: #9aa1ac; }
 .scope.idle { border-color: var(--line); background: var(--box); }
 .scope.wrong, .scope.offline { border-color: var(--warn-line); background: var(--warn-soft); }
 
+/* The conversation: exchanges pile up, each turn one question and its answer */
+.conversation { display: flex; flex-direction: column; gap: 22px; }
+.turn { display: flex; flex-direction: column; gap: 10px; }
+.turn + .turn { padding-top: 22px; border-top: 1px solid var(--line); }
+
 .bubble {
   align-self: flex-end;
   max-width: 85%;
@@ -250,6 +255,6 @@ input::placeholder { color: #9aa1ac; }
   .ask { gap: 14px; padding: 16px; }
   .thread { display: contents; } /* its children line up with the question box below */
   .composer { order: 1; padding: 0; border-top: 0; }
-  .bubble, .answer { order: 2; }
+  .conversation { order: 2; }
   .graph { border-top: 1px solid var(--line); border-left: 0; }
 }

@@ -52,16 +52,20 @@ def test_the_script_asks_only_for_what_the_page_shows(harness):
         assert hidden not in script
 
 
-def test_the_page_has_an_answer_card_above_the_sources(harness):
+def test_the_page_has_an_answer_card_template_above_the_sources(harness):
     page = _get(harness).text
-    for part in ('id="synthesis"', 'id="synth-text"', 'id="decisions"', 'id="cautions"', "決定事項", "注意点"):
+    # The conversation: one turn per question, cloned from this template, piling up as asked.
+    assert '<template id="turn">' in page and 'id="conversation"' in page
+    for part in ('class="bubble"', 'class="synthesis"', "決定事項", "注意点", "<h2>出典</h2>", 'class="passages"'):
         assert part in page
-    assert page.index('id="synthesis"') < page.index("<h2>出典</h2>") < page.index('id="passages"')
+    assert page.index('class="synthesis"') < page.index("<h2>出典</h2>") < page.index('class="passages"')
     script = _get(harness, "ui.js").text
-    # The card is filled from the server's reply only, and everything the server returns
-    # (answer, decisions, cautions, citations) is set as text, never parsed as markup.
-    for part in ("synth-text", "body.decisions", "body.cautions", "body.citations", "回答を生成中…"):
+    # Each reply lands in its own turn, and everything the server returns (answer, decisions,
+    # cautions, citations) is set as text there, never parsed as markup.
+    for part in ("addTurn", '$("conversation").append(turn)', ".synth-text", ".decisions", ".cautions", ".passages", "回答を生成中…"):
         assert part in script
+    # A token change starts the conversation over: nothing of the previous client stays.
+    assert script.count("startConversation()") == 3  # the definition, and a call on each token outcome
 
 
 def test_the_page_holds_no_token_and_no_client_data(harness):
