@@ -1,18 +1,18 @@
 <!doctype html>
-<html lang="en" data-demo="false">
+<html lang="ja" data-demo="false">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <meta name="theme-color" content="#faf8fa">
-    <meta name="description" content="Search your private knowledge graph and follow relationships back to their source files.">
-    <title>Sakura Guardian</title>
+    <meta name="description" content="社内資料を横断検索し、回答、根拠、関連資料、次のアクションを一つの画面に整理します。">
+    <title>探す時間ゼロ | Sakura Guardian</title>
     <link rel="icon" type="image/svg+xml" href="/static/logo-mark.svg">
     <link rel="stylesheet" href="/static/styles.css">
     <script type="module" src="/static/app.js"></script>
   </head>
   <body>
-    <a class="skip-link" href="#main-content">Skip to content</a>
+    <a class="skip-link" href="#main-content">本文へ移動</a>
     <header class="site-header">
       <div class="header-inner">
         <a class="brand" href="/" aria-label="Sakura Guardian home">
@@ -30,17 +30,17 @@
     </header>
 
     <main id="main-content">
-      <section id="boot-view" class="centered-view" aria-label="Loading Sakura Guardian">
+      <section id="boot-view" class="centered-view" aria-label="Sakura Guardian を読み込み中">
         <span class="spinner" aria-hidden="true"></span>
-        <p class="muted">Opening your workspace…</p>
+        <p class="muted">ワークスペースを開いています…</p>
       </section>
 
       <section id="access-view" class="access-view" aria-labelledby="access-title" hidden>
         <div class="access-introduction">
           <img class="access-mark" src="/static/logo-mark.svg" alt="" width="64" height="64">
-          <p class="eyebrow">Private knowledge explorer</p>
-          <h1 id="access-title">Find what’s connected.</h1>
-          <p class="introduction-copy">Search projects and people, follow their relationships, and see exactly which files support them.</p>
+          <p class="eyebrow">探す時間ゼロ AI</p>
+          <h1 id="access-title">聞くだけ。見つかる。</h1>
+          <p class="introduction-copy">メール、議事録、提案書、仕様書を横断し、回答と根拠、次のアクションをまとめます。</p>
         </div>
         <form id="access-form" class="access-form" novalidate>
           <label for="access-token">Access token</label>
@@ -48,7 +48,7 @@
             <input id="access-token" name="access-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="token-hint access-error">
             <button id="toggle-token" class="token-toggle" type="button" aria-pressed="false">Show</button>
           </div>
-          <p id="token-hint" class="field-hint">Use the token provided by your workspace operator.</p>
+          <p id="token-hint" class="field-hint">ワークスペース管理者が発行したトークンを入力してください。</p>
           <div id="access-error" class="alert alert-error" role="alert" hidden></div>
           <button id="access-submit" class="button button-primary button-full" type="submit">
             <span id="access-submit-label">Continue to your workspace</span>
@@ -57,68 +57,128 @@
         </form>
         <p class="security-note">
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
-          Your token stays in this tab and is never added to search URLs.
+          トークンはこのタブだけに保持され、質問URLには含めません。
         </p>
       </section>
 
-      <section id="workspace-view" class="workspace-view" aria-labelledby="workspace-title" hidden>
-        <div class="workspace-introduction">
-          <p class="eyebrow">Your private graph</p>
-          <h1 id="workspace-title">What would you like to find?</h1>
-          <p>Search by project name, person, or source ID.</p>
-          <form id="search-form" class="search-form" role="search" novalidate>
-            <label class="sr-only" for="search-input">Search projects and people</label>
-            <div class="search-control">
-              <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>
-              <input id="search-input" type="search" placeholder="Try “Atlas” or a person’s name" maxlength="200" autocomplete="off" required>
-              <button id="search-submit" class="button button-primary" type="submit">
-                <span id="search-submit-label">Search</span>
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
-              </button>
-            </div>
-            <div id="search-error" class="alert alert-error" role="alert" hidden></div>
-          </form>
-        </div>
+      <section id="workspace-view" class="workspace-view" hidden>
+        <nav class="mode-switch" aria-label="表示を切り替える">
+          <button id="ask-tab" class="mode-tab" type="button" aria-pressed="true">AIに聞く</button>
+          <button id="graph-tab" class="mode-tab" type="button" aria-pressed="false">グラフを見る</button>
+        </nav>
 
-        <div class="explorer">
-          <aside class="panel results-panel" aria-labelledby="results-heading">
-            <div class="panel-heading">
-              <div>
-                <p class="eyebrow">Discover</p>
-                <h2 id="results-heading">Search results</h2>
+        <section id="ask-view" aria-labelledby="ask-title">
+          <div class="workspace-introduction ask-introduction">
+            <p class="eyebrow">探す時間ゼロ AI</p>
+            <h1 id="ask-title">答えも、根拠も、次の一手も。</h1>
+            <p>自然な言葉で質問するだけ。ばらばらの社内資料から、仕事に必要な情報を整理します。</p>
+            <form id="answer-form" class="search-form" novalidate>
+              <div class="answer-form-meta">
+                <label for="answer-role">閲覧ロール</label>
+                <select id="answer-role" name="role">
+                  <option value="営業" selected>営業</option>
+                  <option value="技術">技術</option>
+                  <option value="管理職">管理職</option>
+                </select>
+                <span>ロールが読める資料だけを検索します</span>
               </div>
-              <span id="result-count" class="count-badge" hidden></span>
-            </div>
-            <p id="results-query" class="results-query" hidden></p>
-            <div id="results-content" class="panel-content">
-              <div class="empty-state">
-                <span class="empty-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg></span>
-                <h3>Start with a search</h3>
-                <p>Matching projects and people will appear here.</p>
+              <label class="sr-only" for="answer-input">社内資料への質問</label>
+              <div class="search-control">
+                <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>
+                <input id="answer-input" type="search" placeholder="例：架空商事案件の納期は？" maxlength="200" autocomplete="off" required>
+                <button id="answer-submit" class="button button-primary" type="submit">
+                  <span id="answer-submit-label">回答を生成</span>
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+                </button>
               </div>
+              <div id="answer-error" class="alert alert-error" role="alert" hidden></div>
+            </form>
+            <div class="question-shortcuts" aria-label="質問例">
+              <span>試す：</span>
+              <button type="button" data-question="前回の会議の決定事項と次のアクションは？">決定事項と次のアクション</button>
+              <button type="button" data-question="顧客の電源要件は？">電源要件</button>
+              <button type="button" data-question="値引き率は？">値引き率</button>
             </div>
-          </aside>
+          </div>
 
-          <section class="panel detail-panel" aria-labelledby="detail-heading">
-            <div class="panel-heading">
+          <div id="answer-content" class="answer-content">
+            <div class="empty-state answer-empty">
+              <span class="empty-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg></span>
+              <h2>10〜20分の探索を、1回の質問に</h2>
+              <p>回答には根拠の番号が付きます。番号から原文の該当箇所をすぐ確認できます。</p>
+            </div>
+          </div>
+          <section id="evidence-section" class="evidence-section" aria-labelledby="evidence-heading" hidden>
+            <div class="section-heading">
               <div>
-                <p class="eyebrow">Understand</p>
-                <h2 id="detail-heading">Connections</h2>
+                <p class="eyebrow">Evidence</p>
+                <h2 id="evidence-heading">根拠・関連資料</h2>
               </div>
-              <button id="back-button" class="button button-back" type="button" hidden>
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m6 6-6-6 6-6"></path></svg>
-                Back
-              </button>
+              <span id="evidence-count" class="count-badge"></span>
             </div>
-            <div id="detail-content" class="panel-content detail-content">
-              <div class="empty-state">
-                <span class="empty-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="m8.5 10.5 7-3M8.5 13.5l7 3"></path></svg></span>
-                <h3>Every connection has a source</h3>
-                <p>Select a result to follow its relationships and inspect supporting files.</p>
-              </div>
-            </div>
+            <div id="evidence-list" class="evidence-list"></div>
           </section>
-        </div>
+        </section>
+
+        <section id="graph-view" aria-labelledby="workspace-title" hidden>
+          <div class="workspace-introduction">
+            <p class="eyebrow">Your private graph</p>
+            <h1 id="workspace-title">What would you like to find?</h1>
+            <p>Search by project name, person, or source ID.</p>
+            <form id="search-form" class="search-form" role="search" novalidate>
+              <label class="sr-only" for="search-input">Search projects and people</label>
+              <div class="search-control">
+                <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>
+                <input id="search-input" type="search" placeholder="Try “Atlas” or a person’s name" maxlength="200" autocomplete="off" required>
+                <button id="search-submit" class="button button-primary" type="submit">
+                  <span id="search-submit-label">Search</span>
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+                </button>
+              </div>
+              <div id="search-error" class="alert alert-error" role="alert" hidden></div>
+            </form>
+          </div>
+
+          <div class="explorer">
+            <aside class="panel results-panel" aria-labelledby="results-heading">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Discover</p>
+                  <h2 id="results-heading">Search results</h2>
+                </div>
+                <span id="result-count" class="count-badge" hidden></span>
+              </div>
+              <p id="results-query" class="results-query" hidden></p>
+              <div id="results-content" class="panel-content">
+                <div class="empty-state">
+                  <span class="empty-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg></span>
+                  <h3>Start with a search</h3>
+                  <p>Matching projects and people will appear here.</p>
+                </div>
+              </div>
+            </aside>
+
+            <section class="panel detail-panel" aria-labelledby="detail-heading">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Understand</p>
+                  <h2 id="detail-heading">Connections</h2>
+                </div>
+                <button id="back-button" class="button button-back" type="button" hidden>
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m6 6-6-6 6-6"></path></svg>
+                  Back
+                </button>
+              </div>
+              <div id="detail-content" class="panel-content detail-content">
+                <div class="empty-state">
+                  <span class="empty-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="m8.5 10.5 7-3M8.5 13.5l7 3"></path></svg></span>
+                  <h3>Every connection has a source</h3>
+                  <p>Select a result to follow its relationships and inspect supporting files.</p>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
       </section>
     </main>
     <div id="announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>

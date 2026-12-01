@@ -9,6 +9,7 @@ from pathlib import Path
 CLIENT_NAMES = ("acme", "harbor")
 CLIENT_LABELS = {"acme": "Acme", "harbor": "Harbor"}
 DATA_DIR_ENV = "SAKURA_DATA_DIR"
+DEMO_CORPUS_ROOT = Path(__file__).with_name("demo_corpus")
 
 
 class UnknownClientError(ValueError):
@@ -19,6 +20,7 @@ class UnknownClientError(ValueError):
 class ClientPaths:
     name: str
     source_dir: Path
+    documents_dir: Path
     database_path: Path
 
 
@@ -49,5 +51,6 @@ class Settings:
         return ClientPaths(
             name=name,
             source_dir=self.data_dir / "sources" / name,
+            documents_dir=self.data_dir / "documents" / name,
             database_path=self.data_dir / "databases" / f"{name}.sqlite3",
         )

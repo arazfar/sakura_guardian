@@ -1,6 +1,8 @@
 const TOKEN_KEY = "sakura-guardian.access-token";
 const DEMO_MODE = document.documentElement.dataset.demo === "true";
 const DEMO_LABELS = { acme: "Acme", harbor: "Harbor" };
+const DEMO_QUESTION = "架空商事案件の納期は？";
+const SOURCE_NAMES = { email: "メール", minutes: "議事録", chat: "チャット", document: "文書" };
 const $ = (id) => document.getElementById(id);
 
 const views = {
@@ -18,6 +20,16 @@ const searchInput = $("search-input");
 const searchSubmit = $("search-submit");
 const searchSubmitLabel = $("search-submit-label");
 const searchError = $("search-error");
+const answerForm = $("answer-form");
+const answerInput = $("answer-input");
+const answerRole = $("answer-role");
+const answerSubmit = $("answer-submit");
+const answerSubmitLabel = $("answer-submit-label");
+const answerError = $("answer-error");
+const answerContent = $("answer-content");
+const evidenceSection = $("evidence-section");
+const evidenceList = $("evidence-list");
+const evidenceCount = $("evidence-count");
 const resultsContent = $("results-content");
 const resultsQuery = $("results-query");
 const resultCount = $("result-count");
@@ -40,6 +52,9 @@ const state = {
   demoController: null,
   demoTarget: "acme",
   demoWorkspace: "acme",
+  answerSequence: 0,
+  answerController: null,
+  mode: "ask",
 };
 let presenterWorkspace = null;
 let presenterSwitch = null;
@@ -99,11 +114,15 @@ function forgetToken() {
   try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* No-op when storage is unavailable. */ }
 }
 
-async function api(path, { token = state.token, signal } = {}) {
+async function api(path, { token = state.token, signal, method = "GET", body } = {}) {
   let response;
   try {
+    const headers = { Accept: "application/json", Authorization: `Bearer ${token || ""}` };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
     response = await fetch(path, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${token || ""}` },
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
       signal,
     });
@@ -127,8 +146,10 @@ function errorMessage(error) {
 function cancelGraphRequests() {
   state.searchController?.abort();
   state.nodeController?.abort();
+  state.answerController?.abort();
   state.searchSequence += 1;
   state.nodeSequence += 1;
+  state.answerSequence += 1;
 }
 
 function beginAuthRequest() {
@@ -176,6 +197,27 @@ function resetExplorer() {
   resultsContent.replaceChildren(emptyState("Start with a search", "Matching projects and people will appear here."));
   detailContent.replaceChildren(emptyState("Every connection has a source", "Select a result to follow its relationships and inspect supporting files.", "connections"));
   backButton.hidden = true;
+  resetAnswer();
+}
+
+function resetAnswer() {
+  setAnswerBusy(false);
+  answerInput.value = "";
+  answerError.hidden = true;
+  answerContent.replaceChildren(emptyState(
+    "10〜20分の探索を、1回の質問に",
+    "回答には根拠の番号が付きます。番号から原文の該当箇所をすぐ確認できます。",
+  ));
+  evidenceSection.hidden = true;
+  evidenceList.replaceChildren();
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  $("ask-view").hidden = mode !== "ask";
+  $("graph-view").hidden = mode !== "graph";
+  $("ask-tab").setAttribute("aria-pressed", String(mode === "ask"));
+  $("graph-tab").setAttribute("aria-pressed", String(mode === "graph"));
 }
 
 function clearAccessTokenField() {
@@ -188,7 +230,8 @@ function clearAccessTokenField() {
 function displayWorkspace() {
   clearAccessTokenField();
   setView("workspace");
-  searchInput.focus({ preventScroll: true });
+  setMode(state.mode);
+  (state.mode === "ask" ? answerInput : searchInput).focus({ preventScroll: true });
 }
 
 function displayAccess(message = "") {
@@ -559,6 +602,160 @@ async function search(event) {
   }
 }
 
+function setAnswerBusy(busy) {
+  answerSubmit.disabled = busy;
+  answerSubmitLabel.textContent = busy ? "検索・生成中…" : "回答を生成";
+  answerForm.setAttribute("aria-busy", String(busy));
+}
+
+function openEvidence(index) {
+  evidenceList.querySelectorAll(".highlighted").forEach((card) => card.classList.remove("highlighted"));
+  const card = $(`evidence-${index}`);
+  if (!card) return;
+  card.open = true;
+  card.classList.add("highlighted");
+  card.scrollIntoView({ behavior: "auto", block: "center" });
+}
+
+function citationButtons(statement, sourceIndexes) {
+  if (!Array.isArray(statement.citations)) return document.createDocumentFragment();
+  const citations = element("span", "citations");
+  [...new Set(statement.citations)].forEach((chunkId) => {
+    const index = sourceIndexes.get(chunkId);
+    if (!index) return;
+    const button = element("button", "citation-button", `[${index}]`);
+    button.type = "button";
+    button.title = "根拠を開く";
+    button.setAttribute("aria-label", `根拠 ${index} を開く`);
+    button.addEventListener("click", () => openEvidence(index));
+    citations.append(button);
+  });
+  return citations;
+}
+
+function statementNode(statement, tag, sourceIndexes) {
+  const node = element(tag);
+  node.append(document.createTextNode(statement.text), citationButtons(statement, sourceIndexes));
+  return node;
+}
+
+function answerSection(title, statements, sourceIndexes) {
+  const section = element("section", "answer-section");
+  const heading = element("h3");
+  heading.append(icon("connections"), document.createTextNode(title));
+  const list = element("ul");
+  statements.forEach((statement) => list.append(statementNode(statement, "li", sourceIndexes)));
+  section.append(heading, list);
+  return section;
+}
+
+function evidenceCard(hit, index) {
+  const details = element("details", "evidence-card");
+  details.id = `evidence-${index}`;
+  const summary = element("summary");
+  summary.append(element("span", "evidence-number", String(index)));
+  const title = element("span", "evidence-title");
+  title.append(
+    element("strong", "", hit.title),
+    element("span", "", `${SOURCE_NAMES[hit.source] || hit.source} · ${hit.date} · ${hit.doc_id}`),
+  );
+  summary.append(title);
+  const body = element("div", "evidence-body");
+  body.append(element("p", "", hit.text));
+  const context = [hit.chunk_id, `記録者: ${hit.author}`];
+  if (hit.section) context.push(hit.section);
+  body.append(element("p", "evidence-source-meta", context.join(" · ")));
+  details.append(summary, body);
+  return details;
+}
+
+function renderAnswer(data, role, elapsed) {
+  if (!data?.answer || typeof data.answer.text !== "string" || !Array.isArray(data.sources)) {
+    throw new ApiError(0);
+  }
+  const sourceIndexes = new Map(data.sources.map((hit, index) => [hit.chunk_id, index + 1]));
+  const article = element("article", "answer-card");
+  const primary = element("div", "answer-card-primary");
+  primary.append(element("p", "eyebrow", "回答"));
+  primary.append(statementNode(data.answer, "p", sourceIndexes));
+  const lead = primary.querySelector("p:last-child");
+  lead.className = "answer-lead";
+  const time = elapsed >= 1000 ? `${(elapsed / 1000).toFixed(1)}秒` : `${elapsed}ms`;
+  primary.append(element(
+    "p",
+    "answer-meta",
+    `${role}ロール · DeepSeek V4.1 · ${data.sources.length}件の根拠 · ${time}`,
+  ));
+  article.append(primary);
+
+  const sections = element("div", "answer-statements");
+  [
+    ["決定事項", data.decisions],
+    ["注意事項", data.cautions],
+    ["次のアクション", data.next_actions],
+  ].forEach(([title, statements]) => {
+    if (Array.isArray(statements) && statements.length) {
+      sections.append(answerSection(title, statements, sourceIndexes));
+    }
+  });
+  if (sections.childElementCount) article.append(sections);
+  answerContent.replaceChildren(article);
+
+  evidenceList.replaceChildren(...data.sources.map((hit, index) => evidenceCard(hit, index + 1)));
+  evidenceCount.textContent = String(data.sources.length);
+  evidenceSection.hidden = data.sources.length === 0;
+  announce(`回答を生成しました。根拠は${data.sources.length}件です。`);
+}
+
+function answerErrorMessage(error) {
+  if (error.status === 503) {
+    return "回答サービスを利用できません。APIキー、ネットワーク、ナレッジベースを確認して再試行してください。";
+  }
+  if (error.status === 422) return "質問と閲覧ロールを確認してください。質問は200文字以内です。";
+  return errorMessage(error);
+}
+
+async function askQuestion(event) {
+  event.preventDefault();
+  const question = answerInput.value.trim();
+  const role = answerRole.value;
+  answerError.hidden = true;
+  if (!question) {
+    answerError.textContent = "質問を入力してください。";
+    answerError.hidden = false;
+    answerInput.focus();
+    return;
+  }
+
+  state.answerController?.abort();
+  const controller = new AbortController();
+  state.answerController = controller;
+  const sequence = ++state.answerSequence;
+  setAnswerBusy(true);
+  evidenceSection.hidden = true;
+  answerContent.replaceChildren(loadingState("資料を横断検索し、根拠を確認しています…"));
+  const started = performance.now();
+
+  try {
+    const data = await api("/knowledge/answer", {
+      method: "POST",
+      body: { question, role },
+      signal: controller.signal,
+    });
+    if (sequence !== state.answerSequence) return;
+    renderAnswer(data, role, Math.round(performance.now() - started));
+  } catch (error) {
+    if (error.name === "AbortError" || sequence !== state.answerSequence) return;
+    if (handleUnauthorized(error)) return;
+    answerContent.replaceChildren(emptyState("回答を生成できませんでした", "質問を確認して、もう一度お試しください。"));
+    answerError.textContent = answerErrorMessage(error);
+    answerError.hidden = false;
+    announce("回答を生成できませんでした。");
+  } finally {
+    if (sequence === state.answerSequence) setAnswerBusy(false);
+  }
+}
+
 function updatePresenter() {
   if (!presenterWorkspace || !presenterSwitch) return;
   presenterWorkspace.textContent = DEMO_LABELS[state.demoWorkspace];
@@ -651,9 +848,10 @@ async function startDemoWorkspace(workspace) {
       throw new ApiError(0);
     }
     state.token = session.token;
+    setMode("ask");
     displayWorkspace();
-    searchInput.value = "Atlas";
-    await search({ preventDefault() {} });
+    answerInput.value = DEMO_QUESTION;
+    await askQuestion({ preventDefault() {} });
   } catch (error) {
     if (error.name === "AbortError" || sequence !== state.demoSequence) return;
     showDemoError(errorMessage(error));
@@ -662,6 +860,18 @@ async function startDemoWorkspace(workspace) {
 
 accessForm.addEventListener("submit", connect);
 searchForm.addEventListener("submit", search);
+answerForm.addEventListener("submit", askQuestion);
+$("ask-tab").addEventListener("click", () => setMode("ask"));
+$("graph-tab").addEventListener("click", () => setMode("graph"));
+document.querySelectorAll("#ask-view [data-question]").forEach((button) => {
+  button.addEventListener("click", () => {
+    answerInput.value = button.dataset.question;
+    askQuestion({ preventDefault() {} });
+  });
+});
+answerRole.addEventListener("change", () => {
+  if (answerInput.value.trim() && state.token) askQuestion({ preventDefault() {} });
+});
 $("lock-button").addEventListener("click", () => {
   displayAccess();
   announce("Workspace locked.");

@@ -1,200 +1,156 @@
-# sakura_guardian
+# Sakura Guardian —「探す時間ゼロ」AI
 
-## 90-second offline demo
+A local, client-isolated knowledge-graph and document-search prototype for the
+「探す時間ゼロ」AI use case. Ask a natural-language Japanese question and get a
+synthesized answer, decisions, cautions, next actions, and clickable evidence
+from emails, minutes, chats, specifications, and memos.
 
-After the locked dependencies are installed, launch everything with one command:
+The bearer token selects exactly one client database. Role filtering happens in
+SQLite **before** retrieval and before any evidence is sent for synthesis. The
+answer service uses `deepseek-ai/deepseek-v4.1-flash-1017` through the
+OpenAI-compatible [ai& API](https://docs.aiand.com/). The API key remains
+server-side and is never included in browser assets, tokens, URLs, or responses.
 
-```sh
-uv run --frozen sakura-guardian demo run
-```
+## Run the end-to-end demo
 
-Open the printed loopback URL. No browser token setup, internet access, frontend
-build, or external assets are needed. Each launch generates fresh credentials
-and rebuilds both real mock graphs in a private temporary directory, ignoring
-`SAKURA_DATA_DIR` and `--data-dir`. The header always identifies **Mock data**
-and the active workspace.
-
-| Time | Presenter path |
-| --- | --- |
-| 0–15 sec | Launch and open the URL. **Acme → Atlas** is already on stage: **Mira Chen owns Atlas**, supported by `atlas.json`. |
-| 15–30 sec | Tab to `atlas.json` and press Enter. The **Imported fact** shows project `p-17`, owner `u-1`, the stored `OWNED_BY` direction, and the filename. |
-| 30–45 sec | Follow **Mira Chen**. Her incoming relationships show that she owns both **Atlas** and **Acme Beacon**. Open Acme Beacon and point out `acme-beacon.json`: one person connects two documents. |
-| 45–60 sec | Click **Present Harbor**. The same `p-17`/`atlas.json` now says **Noah Reed owns Atlas**. Follow Noah to verify the incoming relationship and matching filename. |
-| 60–75 sec | Search Harbor for **Acme Beacon**: **0 results**. Nothing from Acme leaks into Harbor's results, owner, evidence, history, or workspace label. |
-| 75–90 sec | Click **Present Acme** to return to Mira's Atlas. Stop with Ctrl+C; the temporary root is removed. Run the same command again for a completely fresh start. |
-
-If the default port is occupied, the command reports it without printing a URL;
-stop that process or use `uv run --frozen sakura-guardian demo run --port 8765`.
-For a one-time dependency install, use `uv sync --frozen --group dev` first.
-
-A local hackathon prototype that builds one independent SQLite knowledge graph
-per client. FastAPI search and neighborhood reads are scoped only by a verified
-bearer token. A small, responsive knowledge explorer is served by the same local
-process. There is no chat, embedding, LLM, watcher, or deployment component.
-
-## Install
-
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Then, from
-the repository root, install exactly the locked environment (Python 3.10 or
-newer; `uv` can provision Python):
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
 
 ```sh
 uv sync --frozen --group dev
+export AIAND_API_KEY='sk-your-aiand-key'
+uv run --frozen sakura-guardian demo run
 ```
 
-All runtime data defaults to `~/.local/share/sakura-guardian`, outside the code
-tree. To choose another operator-owned location, export this before every
-command below:
+Open the printed loopback URL. The command checks the key, creates fresh private
+credentials, seeds both client workspaces, builds both legacy graphs and both
+document knowledge graphs, warms the embedder, and starts FastAPI. No browser
+token setup, frontend build, or external web assets are needed. Internet access
+is required for ai& synthesis. The first default launch also downloads the local
+Japanese embedding model (about 165 MB) once; later launches use its cache.
+
+For a faster lexical-only rehearsal without that download, use the same backend
+for the whole command:
+
+```sh
+EMBED_BACKEND=hash uv run --frozen sakura-guardian demo run
+```
+
+Every launch ignores `SAKURA_DATA_DIR` and `--data-dir`, uses a private temporary
+root, and removes it on Ctrl+C. If the port is occupied, the command exits
+without printing a URL; stop that process or add `--port 8765`.
+
+### 90-second presenter path
+
+The demo starts in Acme with **「架空商事案件の納期は？」** already running.
+
+| Time | Presenter path |
+| --- | --- |
+| 0–30 sec | Point out the latest proposed delivery date, **2027-03-01**, the cited email, and the cautions. The answer distinguishes the earlier agreement from the later change request—and does not invent customer acceptance. |
+| 30–50 sec | Click a citation number. Expand **EML-20261118-01** and **MIN-20261110-01** to compare the change email with the original minutes. |
+| 50–65 sec | Ask **顧客の電源要件は？**. Open the specification evidence for `単相200V 30A`, rack, power, and unresolved items. |
+| 65–80 sec | Ask **値引き率は？** as 営業 or 技術: the manager-only memo is unavailable. Switch to 管理職 and repeat: the answer and its evidence become available. |
+| 80–90 sec | Click **Present Harbor**. The Acme-specific question has no Acme evidence. Return to Acme or open **グラフを見る** for the original project/person graph demonstration. |
+
+The role selector is intentionally a **fictional-demo filter**, not a production
+identity or entitlement system. Production deployments must bind role grants to
+verified identities server-side.
+
+### Packaged realistic seed data
+
+Acme contains six fictional Japanese documents:
+
+- `MIN-20261110-01`: meeting minutes with the original date, decisions, owners,
+  and deadlines.
+- `EML-20261118-01`: a later email changing the delivery date and installation
+  schedule.
+- `SPC-20261105-01`: GPU server specification and unresolved requirements.
+- `CHT-20261119-01`: power-capacity and delivery follow-up chat.
+- `EML-20261112-02`: an unrelated distractor email.
+- `MEM-20261120-01`: manager-only pricing guidance.
+
+Harbor has a distinct network-upgrade memo, so identical questions cannot return
+Acme data. These are packaged runtime assets under
+`src/sakura_guardian/demo_corpus/`, and the tests use the same corpus rather than
+a disconnected fixture copy.
+
+## Persistent local setup
+
+The default data root is `~/.local/share/sakura-guardian`. To override it:
 
 ```sh
 export SAKURA_DATA_DIR="$HOME/.local/share/sakura-guardian"
+export AIAND_API_KEY='sk-your-aiand-key'
 ```
 
-The data root contains fixed source folders `sources/acme` and `sources/harbor`,
-separate databases `databases/acme.sqlite3` and `databases/harbor.sqlite3`, and
-a mode-0600 `credentials.json`. The generated tokens are local secrets: do not
-commit them or put them in URLs, shell tracing, or application logs.
-
-## Create and build the demo
-
-Generate distinct random credentials without printing them, seed the two
-isolated source folders, and rebuild each graph separately:
+Seed and build the persistent demo:
 
 ```sh
 uv run --frozen sakura-guardian credentials create --quiet
 uv run --frozen sakura-guardian demo seed
 uv run --frozen sakura-guardian build acme
 uv run --frozen sakura-guardian build harbor
-```
-
-`credentials create` prints both tokens when `--quiet` is omitted. It will not
-replace existing tokens unless the operator explicitly supplies `--force`.
-Seeding is repeatable when the demo files are unchanged, but refuses to
-overwrite edited briefs or follow symlinks.
-
-The demo deliberately gives both clients `atlas.json`, project ID `p-17`, and
-project name `Atlas`, while assigning different owners. Acme also has
-`acme-beacon.json`, owned by Mira Chen, demonstrating two documents connected
-through one person. Harbor has its own unique `harbor-only.json` brief.
-
-## Start the API
-
-```sh
+uv run --frozen python -m kb.ingest \
+  --root "$SAKURA_DATA_DIR/documents" \
+  --data "$SAKURA_DATA_DIR/knowledge"
 uv run --frozen sakura-guardian serve
 ```
 
-Uvicorn binds only to `127.0.0.1:8000`.
-
-### Use the knowledge explorer
-
-Open **http://127.0.0.1:8000** in a browser. No Node installation, frontend
-build, external fonts, or additional web server is needed. Get an operator demo
-token with one of these commands and paste it into the access form:
+Open **http://127.0.0.1:8000** and paste an operator token:
 
 ```sh
 uv run --frozen sakura-guardian credentials show acme
-uv run --frozen sakura-guardian credentials show harbor
 ```
 
-Search for `Atlas`, select the project, and follow `OWNED_BY` to see the owner and
-`atlas.json`. Following Mira Chen also reveals Acme's second project and its
-source. The interface keeps the token only in the current browser tab's session
-storage; **Lock workspace** clears it locally. Search URLs never contain the
-token, and the UI has no client selector. The equivalent curl flow remains
-below.
+The flat `sources/<client>` folders hold legacy project-brief JSON. Recursive
+`documents/<client>` folders hold Markdown documents with YAML front matter.
+Their separate databases are `databases/<client>.sqlite3` and
+`knowledge/<client>.sqlite`; client scope never comes from a query parameter,
+header, or filename. If `EMBED_BACKEND` or the embedding model changes, rebuild
+the knowledge graphs and use the same configuration for ingestion and serving.
 
-In another terminal with the same `SAKURA_DATA_DIR`, these commands load the
-generated tokens into shell variables without printing them:
+## Read APIs
+
+- `POST /knowledge/answer` with `{"question": "...", "role": "営業"}` retrieves
+  16 role-filtered candidates, asks DeepSeek for strict JSON, filters citation
+  IDs to the supplied evidence, and returns only cited sources. `Cache-Control`
+  is `no-store`; questions stay out of URLs.
+- `GET /knowledge/search?q=...&role=...&k=8` exposes the reviewed hybrid retrieval
+  path for diagnostics (`k` is capped at 25). The static debug page remains at
+  `/knowledge/ui/`; the main product UI is `/`.
+- `GET /search?q=...` and `GET /nodes/{id}/neighbors` retain the original typed
+  project/person graph reads.
+
+Missing/invalid bearer tokens return 401. Unknown roles and invalid requests
+return 422. Missing databases, embedder mismatches, and unavailable synthesis
+return generic 503 responses without exposing local paths, provider bodies, or
+secrets. When retrieval has no evidence, the server returns a deterministic
+“not found” response without making a generation call.
+
+## Tests
 
 ```sh
-ACME_TOKEN="$(uv run --frozen sakura-guardian credentials show acme)"
-HARBOR_TOKEN="$(uv run --frozen sakura-guardian credentials show harbor)"
+uv run --frozen pytest -m 'not model'
+uv run --frozen pytest  # also tests the real local embedding model
 ```
 
-Reproduce both Atlas search responses with exactly the same request and only
-the credential changed:
+Coverage includes ingestion, graph extraction, chunks and spans, role/client
+isolation, hybrid retrieval, rebuilds, SQLite read-only snapshots, auth order,
+safe provider failures, DeepSeek request/response validation, citation scoping,
+and seeded demo startup. Synthesis unit/API tests stub the network; the model is
+only contacted in an explicit live run with `AIAND_API_KEY` set.
 
-```sh
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${ACME_TOKEN}" \
-  'http://127.0.0.1:8000/search?q=Atlas'
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${HARBOR_TOKEN}" \
-  'http://127.0.0.1:8000/search?q=Atlas'
-```
+## Implementation boundaries
 
-Both return project `p-17`, typed `Project`, named `Atlas`. Follow the identical
-relationship request for each graph:
-
-```sh
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${ACME_TOKEN}" \
-  'http://127.0.0.1:8000/nodes/p-17/neighbors'
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${HARBOR_TOKEN}" \
-  'http://127.0.0.1:8000/nodes/p-17/neighbors'
-```
-
-The first response contains an outgoing `OWNED_BY` relationship to **Mira Chen**,
-supported by `atlas.json`. The second contains **Noah Reed**, also supported by
-that graph's own `atlas.json`. Querying Acme for `/nodes/p-70/neighbors` returns
-the same generic 404 as an ID that exists nowhere, rather than disclosing
-Harbor's unique project.
-
-The two read operations are:
-
-- `GET /search?q=...`: case-insensitive substring matches on node names and
-  source IDs. Results include `id`, `type`, and `name`, in stable order, capped
-  at 25. `%`, `_`, and backslashes in the query are treated literally.
-- `GET /nodes/{id}/neighbors`: the selected node plus immediate incoming and
-  outgoing `OWNED_BY` relationships, neighboring typed nodes, directions, and
-  sorted supporting relative filenames. The ID is looked up in the selected
-  graph only. If two types use the same ID in one graph, the response is 409;
-  an absent ID is 404.
-
-Missing or malformed credentials and unknown tokens return 401. Client query
-parameters, path hints, custom client headers, and folder/database names are
-never used for authorization or graph selection.
-
-## Test
-
-The pytest suite uses the real folder reader, importer, FastAPI routes,
-`TestClient`/HTTPX, and temporary on-disk SQLite databases:
-
-```sh
-uv run --frozen pytest
-```
-
-Coverage includes both Atlas answers, unique-record and 404 isolation, invalid
-credentials, ignored client hints, repeated facts and sources, idempotence,
-edits and deletions, failed-build preservation, conflicting names, symlinked
-files and folders, foreign keys and read-only connections, stable/capped search,
-and proof that an Acme rebuild leaves Harbor's database bytes unchanged. UI
-routes are verified separately, including public static assets, restrictive
-security headers, token checks that never open a graph database, isolated demo
-credential selection, temporary-root cleanup, repeat launch, occupied ports, and
-the complete absence of presenter routes in normal serve mode.
-
-## Operator and connector boundaries
-
-- `src/sakura_guardian/source.py` is the local stand-in to replace when the real
-  file server is available. Its `read_local_folder(folder)` function accepts an
-  **already-scoped** folder and yields `(relative filename, bytes)`. It never
-  discovers clients or scans their common parent. A future connector should
-  preserve this iterator contract, flat v1 behavior, and safe failure semantics;
-  it should not invent a protocol here.
-- `src/sakura_guardian/extraction.py` contains byte decoding, Pydantic brief
-  validation, pure node/edge derivation, merging, and typed-name conflict checks.
-- `src/sakura_guardian/store.py` contains all SQLite schema, write, and read
-  operations. Rebuilds extract everything first, then delete/insert in one write
-  transaction with foreign keys and uniqueness constraints. An extraction or
-  source failure never opens a write transaction. Neighborhood reads use one
-  read snapshot and SQLite `mode=ro`, with `query_only` enabled.
-- `src/sakura_guardian/config.py` is operator-owned path resolution and the
-  closed `acme`/`harbor` allowlist. `credentials.py` generates and verifies the
-  token-to-client map on every request. `importer.py` rebuilds exactly one
-  selected client.
-- `src/sakura_guardian/api.py` and `cli.py` are the user and operator entry
-  points respectively. Only the CLI exposes graph rebuilds and client selection;
-  the API accepts no client selector and opens only the verified client's
-  existing database.
+- `kb/` owns document parsing, chunking, embeddings, the property graph, and
+  hybrid search. Each `GraphStore` wraps one client file; API reads use SQLite
+  `mode=ro` and one read snapshot.
+- `src/sakura_guardian/knowledge.py` composes verified client scope, retrieval,
+  and answer orchestration. It never accepts a client selector.
+- `src/sakura_guardian/synthesis.py` is the narrow ai& adapter. Retrieved text
+  is treated as untrusted data, responses are Pydantic-validated strict JSON,
+  and only server-provided chunk IDs can become citations.
+- `src/sakura_guardian/demo.py` owns idempotent packaged seeds and isolated demo
+  construction. Existing JSON-brief symlink protections are unchanged.
+- `src/sakura_guardian/static/` is the same-process product UI. Model and
+  document content is inserted with `textContent`; requests are abortable and
+  sequence-checked so stale role/workspace responses cannot replace newer ones.

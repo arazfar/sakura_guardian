@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from .config import CLIENT_LABELS, Settings
 from .credentials import client_for_authorization, token_for_client
 from .graph import Node
+from .knowledge import add_knowledge_routes
 from .store import (
     AmbiguousNodeID,
     GraphUnavailable,
@@ -169,6 +170,7 @@ def create_app(settings: Settings | None = None, demo_mode: bool = False) -> Fas
             ],
         )
 
+    add_knowledge_routes(app, settings, authenticated_client)
     return app
 
 

@@ -10,6 +10,9 @@ def test_ui_and_assets_are_available_without_graph_credentials(harness):
     assert index.headers["referrer-policy"] == "no-referrer"
     assert 'id="access-form"' in index.text
     assert 'id="search-form"' in index.text
+    assert 'id="answer-form"' in index.text
+    assert 'id="evidence-list"' in index.text
+    assert "探す時間ゼロ" in index.text
     assert 'data-demo="false"' in index.text
     assert "Mock data" not in index.text
     assert "presenter-workspace" not in index.text
@@ -24,6 +27,8 @@ def test_ui_and_assets_are_available_without_graph_credentials(harness):
     assert "text/css" in styles.headers["content-type"]
     assert "image/svg+xml" in logo.headers["content-type"]
     assert "/auth/check" in script.text
+    assert "/knowledge/answer" in script.text
+    assert "AbortController" in script.text
     assert "sessionStorage" in script.text
     assert "localStorage" not in script.text
     assert 'aria-label="Sakura Guardian"' in logo.text

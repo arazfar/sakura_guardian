@@ -10,6 +10,12 @@ from sakura_guardian import cli
 from sakura_guardian.api import create_app
 
 
+@pytest.fixture(autouse=True)
+def hash_embedding_backend(monkeypatch):
+    monkeypatch.setenv("EMBED_BACKEND", "hash")
+    monkeypatch.setenv("AIAND_API_KEY", "demo-test-key")
+
+
 def test_demo_session_identities_work_only_with_matching_graph_reads(harness):
     with TestClient(create_app(harness.settings, demo_mode=True)) as demo:
         index = demo.get("/")
@@ -68,6 +74,16 @@ def test_demo_run_is_fresh_isolated_and_repeatable(monkeypatch, tmp_path, capsys
                     headers={"Authorization": f"Bearer {token}"},
                 )
                 assert atlas.json()["neighbors"][0]["node"]["name"] == "Mira Chen"
+                knowledge = http.get(
+                    "/knowledge/search",
+                    params={"q": "架空商事案件の納期は？", "role": "営業", "k": 16},
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                assert knowledge.status_code == 200
+                assert {
+                    "EML-20261118-01",
+                    "MIN-20261110-01",
+                } <= {hit["doc_id"] for hit in knowledge.json()["results"]}
 
     monkeypatch.setattr(cli, "create_app", capture_settings)
     monkeypatch.setattr(cli.uvicorn, "Server", ImmediateServer)
@@ -85,6 +101,17 @@ def test_demo_run_is_fresh_isolated_and_repeatable(monkeypatch, tmp_path, capsys
     assert all(not root.exists() for root in roots)
     assert not operator_root.exists()
     assert len(set(issued_tokens)) == 2
+
+
+def test_demo_run_requires_a_server_side_answer_key(monkeypatch, capsys):
+    monkeypatch.delenv("AIAND_API_KEY")
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["demo", "run", "--port", "0"])
+
+    assert exit_info.value.code == 1
+    output = capsys.readouterr()
+    assert "AIAND_API_KEY" in output.err
+    assert "http://127.0.0.1:" not in output.out
 
 
 def test_demo_run_reports_an_occupied_port_and_prints_no_url(capsys):

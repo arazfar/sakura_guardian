@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import os
 import socket
 import sqlite3
 from pathlib import Path
@@ -69,6 +70,13 @@ def _run_demo(port: int) -> int:
                 "select another with --port."
             ) from exc
         raise
+
+    if not os.environ.get("AIAND_API_KEY", "").strip():
+        listener.close()
+        raise DemoRunError(
+            "Set AIAND_API_KEY before starting the demo so grounded answers "
+            "can be generated with ai&."
+        )
 
     try:
         with isolated_demo_settings() as settings:

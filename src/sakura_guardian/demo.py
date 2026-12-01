@@ -9,9 +9,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from .config import CLIENT_NAMES, Settings
+from kb.embedder import Embedder, get_embedder
+from kb.ingest import ingest
+
+from .config import CLIENT_NAMES, DEMO_CORPUS_ROOT, Settings
 from .credentials import create_credentials
 from .importer import rebuild_client
+from .knowledge import knowledge_dir
 
 
 class DemoSeedError(RuntimeError):
@@ -82,6 +86,33 @@ def seed_demo(settings: Settings) -> None:
         for filename, contents in DEMO_FILES[client_name].items():
             _write_if_unchanged(source_dir / filename, contents)
 
+        documents_dir = settings.client(client_name).documents_dir
+        if documents_dir.is_symlink():
+            raise DemoSeedError(f"Refusing to seed a symlinked folder: {documents_dir}")
+        documents_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        corpus_dir = DEMO_CORPUS_ROOT / client_name
+        for packaged_file in sorted(corpus_dir.rglob("*.md")):
+            relative_path = packaged_file.relative_to(corpus_dir)
+            destination = documents_dir / relative_path
+            parent = destination.parent
+            while parent != documents_dir:
+                if parent.is_symlink():
+                    raise DemoSeedError(f"Refusing to seed through a symlink: {parent}")
+                parent = parent.parent
+            destination.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            _write_if_unchanged(destination, packaged_file.read_bytes())
+
+
+def build_demo_knowledge(settings: Settings, embedder: Embedder | None = None) -> None:
+    """Build each client's document graph from only its own seeded folder."""
+    embedder = embedder or get_embedder()
+    for client_name in CLIENT_NAMES:
+        ingest(
+            settings.client(client_name).documents_dir,
+            knowledge_dir(settings),
+            embedder,
+        )
+
 
 @contextmanager
 def isolated_demo_settings() -> Iterator[Settings]:
@@ -95,4 +126,5 @@ def isolated_demo_settings() -> Iterator[Settings]:
         seed_demo(settings)
         for client_name in CLIENT_NAMES:
             rebuild_client(settings.client(client_name))
+        build_demo_knowledge(settings)
         yield settings
