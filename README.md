@@ -1,215 +1,122 @@
 # sakura_guardian
 
-A local hackathon prototype that builds one independent SQLite knowledge graph
-per client. FastAPI search and neighborhood reads are scoped only by a verified
-bearer token. There is no chat, LLM, watcher, or deployment component, and no
-frontend beyond one static test page.
+One knowledge base per client. A person asks a question in Japanese or English
+and gets the passages that answer it from **their own client's** documents, each
+with its source. They can also look up a project, follow a relationship, and see
+which file supports it.
 
-`kb/` adds a second, document-level knowledge base per client (chunks,
-embeddings, keyword index) that the same API serves through
-`GET /knowledge/search`; see [Knowledge base search](#knowledge-base-search).
+Which client is decided by the bearer token and by nothing else. Another
+client's data never enters a build or a response.
 
-## Install
+```
+ build, one client at a time                              read, client = the verified token
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Then, from
-the repository root, install exactly the locked environment (Python 3.11 to
-3.13; `uv` can provision Python):
+ sources/acme/*.json       ─►  databases/acme.sqlite3    ─►  GET /search   GET /nodes/{id}/neighbors
+ documents/acme/**/*.md    ─►  knowledge/acme.sqlite     ─►  GET /knowledge/search
 
-```sh
-uv sync --frozen --group dev
+ sources/harbor/*.json     ─►  databases/harbor.sqlite3  ─►  the same routes, with Harbor's token
+ documents/harbor/**/*.md  ─►  knowledge/harbor.sqlite
 ```
 
-All runtime data defaults to `~/.local/share/sakura-guardian`, outside the code
-tree. To choose another operator-owned location, export this before every
-command below:
+A knowledge base is built in four steps (`kb/`): read each Markdown document,
+split it into passages, turn each passage into a vector and into keyword terms,
+store both in one SQLite file. A question is answered by searching the vectors
+(meaning) and the keywords (exact words) and merging the two rankings.
+
+## Demo in one minute
 
 ```sh
-export SAKURA_DATA_DIR="$HOME/.local/share/sakura-guardian"
+uv sync
+uv run sakura-guardian demo start
 ```
 
-The data root contains fixed source folders `sources/acme` and `sources/harbor`,
-separate databases `databases/acme.sqlite3` and `databases/harbor.sqlite3`, and
-a mode-0600 `credentials.json`. The generated tokens are local secrets: do not
-commit them or put them in URLs, shell tracing, or application logs.
+Open <http://127.0.0.1:8000/>. The command creates two clients, Acme and Harbor,
+builds both, and prints one token for each. The first run downloads the
+embedding model (about 165 MB).
 
-## Create and build the demo
+1. Paste **Acme's** token into トークン. The banner now says only acme's
+   knowledge is loaded.
+2. Click a question, for example 顧客の電源要件は？. The passages appear with
+   their source: kind, document title, date.
+3. In グラフ, search `Atlas` and click it: `—OWNED_BY→ Mira Chen`, 出典: `atlas.json`.
+4. Paste **Harbor's** token over Acme's. The same question and the same lookup
+   are asked again: the owner is now Noah Reed, and the passages come from
+   Harbor's documents.
 
-Generate distinct random credentials without printing them, seed the two
-isolated source folders, and rebuild each graph separately:
+Both clients have a project `Atlas` with the ID `p-17` in a file called
+`atlas.json`, and both have documents that mention 納期. Only the token differs.
+
+## The same with curl
+
+While the demo is running, in another terminal:
 
 ```sh
-uv run --frozen sakura-guardian credentials create --quiet
-uv run --frozen sakura-guardian demo seed
-uv run --frozen sakura-guardian build acme
-uv run --frozen sakura-guardian build harbor
+ACME_TOKEN="$(uv run sakura-guardian credentials show acme)"
+HARBOR_TOKEN="$(uv run sakura-guardian credentials show harbor)"
+curl -s -H "Authorization: Bearer ${ACME_TOKEN}" 'http://127.0.0.1:8000/nodes/p-17/neighbors'
+curl -s -H "Authorization: Bearer ${HARBOR_TOKEN}" 'http://127.0.0.1:8000/nodes/p-17/neighbors'
 ```
 
-`credentials create` prints both tokens when `--quiet` is omitted. It will not
-replace existing tokens unless the operator explicitly supplies `--force`.
-Seeding is repeatable when the demo files are unchanged, but refuses to
-overwrite edited briefs or follow symlinks.
+```json
+{"node":{"id":"p-17","type":"Project","name":"Atlas"},"neighbors":[{"direction":"outgoing","relationship":"OWNED_BY","node":{"id":"u-1","type":"Person","name":"Mira Chen"},"sources":["atlas.json"]}]}
+{"node":{"id":"p-17","type":"Project","name":"Atlas"},"neighbors":[{"direction":"outgoing","relationship":"OWNED_BY","node":{"id":"u-1","type":"Person","name":"Noah Reed"},"sources":["atlas.json"]}]}
+```
 
-The demo deliberately gives both clients `atlas.json`, project ID `p-17`, and
-project name `Atlas`, while assigning different owners. Acme also has
-`acme-beacon.json`, owned by Mira Chen, demonstrating two documents connected
-through one person. Harbor has its own unique `harbor-only.json` brief.
-
-## Start the API
+The same question to each client's documents:
 
 ```sh
-uv run --frozen sakura-guardian serve
+curl -s --get -H "Authorization: Bearer ${ACME_TOKEN}" --data-urlencode 'q=納期は？' 'http://127.0.0.1:8000/knowledge/search'
+curl -s --get -H "Authorization: Bearer ${HARBOR_TOKEN}" --data-urlencode 'q=納期は？' 'http://127.0.0.1:8000/knowledge/search'
 ```
 
-Uvicorn binds only to `127.0.0.1:8000`. In another terminal with the same
-`SAKURA_DATA_DIR`, these commands load the generated tokens into shell variables
-without printing them:
+Acme's first passage says 納期は2027年2月15日, Harbor's says 納期は2027年6月30日.
 
-```sh
-ACME_TOKEN="$(uv run --frozen sakura-guardian credentials show acme)"
-HARBOR_TOKEN="$(uv run --frozen sakura-guardian credentials show harbor)"
-```
+| Route | Returns |
+|---|---|
+| `GET /me` | the client the token belongs to |
+| `GET /search?q=` | projects and people whose name or ID contains `q` (at most 25) |
+| `GET /nodes/{id}/neighbors` | the node, its relationships, and the files that support each |
+| `GET /knowledge/search?q=&k=` | the `k` best passages (default 5, at most 25): `doc_id`, `title`, `source`, `date`, `text` |
 
-Reproduce both Atlas search responses with exactly the same request and only
-the credential changed:
+Every route needs `Authorization: Bearer <token>`; without a valid one the
+answer is 401. A `client=` parameter, a header or a path in the request changes
+nothing.
 
-```sh
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${ACME_TOKEN}" \
-  'http://127.0.0.1:8000/search?q=Atlas'
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${HARBOR_TOKEN}" \
-  'http://127.0.0.1:8000/search?q=Atlas'
-```
+## Where things are
 
-Both return project `p-17`, typed `Project`, named `Atlas`. Follow the identical
-relationship request for each graph:
+- `src/sakura_guardian/` is the client boundary: `credentials.py` (token →
+  client), `config.py` (the two clients and their folders), `source.py`,
+  `extraction.py`, `store.py` and `importer.py` (briefs → project graph),
+  `knowledge.py` (the document search route), `demo.py` and `demo_documents/`
+  (sample data), `cli.py`, `api.py`, and the page in `knowledge_ui/`.
+- `kb/` knows nothing about clients: `metadata.py` reads a document,
+  `chunker.py` splits it, `embedder.py` makes vectors, `store.py` is the SQLite
+  file, `retrieve.py` searches it, `ingest.py` runs the four steps for one folder.
+- **When the real file server exists, replace `source.py`.** It is the local
+  stand-in: given one client's folder it yields `(filename, bytes)`, never
+  discovers clients, and never looks at the parent folder. Documents are still
+  read straight from `documents/<client>/`; a connector has to deliver them
+  there, and `source.py` only checks that folder for symlinks.
 
-```sh
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${ACME_TOKEN}" \
-  'http://127.0.0.1:8000/nodes/p-17/neighbors'
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${HARBOR_TOKEN}" \
-  'http://127.0.0.1:8000/nodes/p-17/neighbors'
-```
+## Options
 
-The first response contains an outgoing `OWNED_BY` relationship to **Mira Chen**,
-supported by `atlas.json`. The second contains **Noah Reed**, also supported by
-that graph's own `atlas.json`. Querying Acme for `/nodes/p-70/neighbors` returns
-the same generic 404 as an ID that exists nowhere, rather than disclosing
-Harbor's unique project.
+- `uv run sakura-guardian demo start --port 8020` serves on another port, and
+  `SAKURA_DATA_DIR=/some/folder` keeps the data somewhere other than
+  `~/.local/share/sakura-guardian`.
+- After using this branch, the full version needs its knowledge base ingested
+  again: both keep it in `knowledge/<client>.sqlite`, in different formats.
+- `EMBED_BACKEND=hash` works without the model (keyword-like matching only). Set
+  it for the build and for the server alike.
+- The steps of `demo start` on their own: `credentials create`, `demo seed`,
+  `build acme`, `build harbor`, `serve`.
+- `uv run pytest` runs the tests; add `-m "not model"` to skip those that load
+  the embedding model.
 
-The two read operations are:
+## Deliberately not here
 
-- `GET /search?q=...`: case-insensitive substring matches on node names and
-  source IDs. Results include `id`, `type`, and `name`, in stable order, capped
-  at 25. `%`, `_`, and backslashes in the query are treated literally.
-- `GET /nodes/{id}/neighbors`: the selected node plus immediate incoming and
-  outgoing `OWNED_BY` relationships, neighboring typed nodes, directions, and
-  sorted supporting relative filenames. The ID is looked up in the selected
-  graph only. If two types use the same ID in one graph, the response is 409;
-  an absent ID is 404.
-
-Missing or malformed credentials and unknown tokens return 401. Client query
-parameters, path hints, custom client headers, and folder/database names are
-never used for authorization or graph selection.
-
-## Knowledge base search
-
-`kb/` builds a second graph per client from Japanese documents (emails,
-documents, chats and minutes as Markdown with YAML front-matter; see
-`brief.md`): chunks, embeddings and a keyword index. The API serves it under
-the same token scope as the reads above.
-
-Put one client's documents in a folder named after the client, build that
-client's knowledge base into the data root, and check it. This example uses the
-test fixtures as Acme's documents:
-
-```sh
-mkdir -p /tmp/sakura-documents
-cp -R tests/fixtures/corpus /tmp/sakura-documents/acme
-uv run --frozen python -m kb.ingest --root /tmp/sakura-documents --client acme \
-  --data "$SAKURA_DATA_DIR/knowledge"
-uv run --frozen python -m kb.check --client acme --data "$SAKURA_DATA_DIR/knowledge"
-```
-
-The first run downloads the embedding model (about 165 MB). To work offline,
-set `EMBED_BACKEND=hash` for the build **and** for `serve`: it is a keyword-like
-fallback, and a knowledge base is only searchable with the embedder it was
-built with.
-
-With the API running, ask a question as a role:
-
-```sh
-curl --fail --silent --show-error --get \
-  -H "Authorization: Bearer ${ACME_TOKEN}" \
-  --data-urlencode 'q=納期は？' --data-urlencode 'role=営業' \
-  'http://127.0.0.1:8000/knowledge/search'
-```
-
-- `GET /knowledge/search?q=...&role=...&k=8`: the `k` chunks (default 8, at
-  most 25) that best answer the question, from vector and keyword search fused
-  by reciprocal rank. Each result carries the chunk text, its character span in
-  the source document, the document's metadata, and its rank in each search.
-- `role` is `営業`, `技術` or `管理職` (also `sales`, `tech`, `manager`). It is
-  applied before ranking: a chunk of a document the role may not read is never
-  returned. An unknown or missing role is 422.
-- A client with no knowledge base, or one built with another embedding model,
-  gets a generic 503.
-
-The client still comes only from the token. The role does not: it is the
-brief's demo role selector, a filter the caller chooses, not an authorization.
-
-To try the search by hand, open <http://127.0.0.1:8000/knowledge/ui/> while the
-API is running. Paste a client token (`sakura-guardian credentials show acme`),
-pick a role, and ask. The page lists the passages in rank order with their
-source, date, rank in each search, and the time the request took; changing the
-role asks again. It is three static files that hold no data. The token is kept
-only in the page and sent only as the `Authorization` header, document text is
-written as text, never as HTML, and the page is served with a content security
-policy that allows nothing but its own script, stylesheet and this server.
-
-## Test
-
-The pytest suite uses the real folder reader, importer, FastAPI routes,
-`TestClient`/HTTPX, and temporary on-disk SQLite databases:
-
-```sh
-uv run --frozen pytest
-```
-
-Coverage includes both Atlas answers, unique-record and 404 isolation, invalid
-credentials, ignored client hints, repeated facts and sources, idempotence,
-edits and deletions, failed-build preservation, conflicting names, symlinked
-files and folders, foreign keys and read-only connections, stable/capped search,
-and proof that an Acme rebuild leaves Harbor's database bytes unchanged.
-
-## Operator and connector boundaries
-
-- `src/sakura_guardian/source.py` is the local stand-in to replace when the real
-  file server is available. Its `read_local_folder(folder)` function accepts an
-  **already-scoped** folder and yields `(relative filename, bytes)`. It never
-  discovers clients or scans their common parent. A future connector should
-  preserve this iterator contract, flat v1 behavior, and safe failure semantics;
-  it should not invent a protocol here.
-- `src/sakura_guardian/extraction.py` contains byte decoding, Pydantic brief
-  validation, pure node/edge derivation, merging, and typed-name conflict checks.
-- `src/sakura_guardian/store.py` contains all SQLite schema, write, and read
-  operations. Rebuilds extract everything first, then delete/insert in one write
-  transaction with foreign keys and uniqueness constraints. An extraction or
-  source failure never opens a write transaction. Neighborhood reads use one
-  read snapshot and SQLite `mode=ro`, with `query_only` enabled.
-- `src/sakura_guardian/config.py` is operator-owned path resolution and the
-  closed `acme`/`harbor` allowlist. `credentials.py` generates and verifies the
-  token-to-client map on every request. `importer.py` rebuilds exactly one
-  selected client.
-- `src/sakura_guardian/knowledge.py` is the only place the API touches `kb/`.
-  It opens `knowledge/<client>.sqlite` under the data root for the verified
-  client, read-only, and refuses a file built for another client. Building that
-  file is an operator step (`python -m kb.ingest`); unlike `source.py`, the
-  `kb` reader walks the document folder recursively and does not yet reject
-  symlinks.
-- `src/sakura_guardian/api.py` and `cli.py` are the user and operator entry
-  points respectively. Only the CLI exposes graph rebuilds and client selection;
-  the API accepts no client selector and opens only the verified client's
-  existing database.
+- **No written answer yet.** The page shows the passages; an LLM that answers
+  from them is the next step.
+- **Access is per client only.** Whoever holds a client's token can read all of
+  that client's documents. There are no users and no per-document permissions.
+- No real file server, no watching for new files, no deployment. The server
+  listens on `127.0.0.1` only, and the tokens are local demo secrets.
