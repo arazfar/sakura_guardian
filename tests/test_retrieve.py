@@ -39,10 +39,10 @@ def test_fuse_of_empty_rankings_is_empty():
 
 
 def test_the_chunk_both_searches_rank_first_comes_first(store):
-    first = retrieve.hybrid_search(store, "値引き率は?", HashEmbedder())[0]
-    assert (first.chunk_id, first.doc_id) == ("MEM-20261120-01#000", "MEM-20261120-01")
-    assert "値引き率は最大12%" in first.text
-    assert (first.title, first.source, first.date) == ("価格方針メモ(社外秘・管理職限定)", "document", "2026-11-20")
+    first = retrieve.hybrid_search(store, "電源コネクタの形状は？", HashEmbedder())[0]
+    assert (first.chunk_id, first.doc_id) == ("SPC-20261105-01#005", "SPC-20261105-01")
+    assert "単相200V 30A" in first.text
+    assert (first.title, first.source, first.date) == ("GPUサーバ導入 技術仕様書 v1.2", "document", "2026-11-05")
 
 
 def test_a_question_keyword_search_cannot_match_is_still_answered_by_vectors(store):
@@ -54,7 +54,7 @@ def test_a_question_keyword_search_cannot_match_is_still_answered_by_vectors(sto
 def test_at_most_k_passages_are_returned(store):
     assert len(retrieve.hybrid_search(store, "納期", HashEmbedder())) == retrieve.TOP_K == 5
     assert len(retrieve.hybrid_search(store, "納期", HashEmbedder(), k=2)) == 2
-    assert len(retrieve.hybrid_search(store, "納期", HashEmbedder(), k=100)) == 19  # every passage there is
+    assert len(retrieve.hybrid_search(store, "納期", HashEmbedder(), k=100)) == 18  # every passage there is
 
 
 def test_searching_with_another_embedder_than_the_one_ingested_with_is_refused(store):

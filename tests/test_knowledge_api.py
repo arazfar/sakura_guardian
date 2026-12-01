@@ -12,13 +12,12 @@ ACME_DOCS = {
     "CHT-20261119-01",
     "EML-20261112-02",
     "EML-20261118-01",
-    "MEM-20261120-01",
     "MIN-20261110-01",
     "SPC-20261105-01",
 }
 HARBOR_DOCS = {"HBR-EML-20261124-01", "HBR-MIN-20261112-01", "HBR-SPC-20261118-01"}
 # Text found only in one client's documents.
-ACME_ONLY = ("架空商事", "GPU", "2027年2月15日", "値引き率", "単相200V")
+ACME_ONLY = ("架空商事", "GPU", "2027年2月15日", "200TB", "単相200V")
 HARBOR_ONLY = ("ハーバー工業", "無線LAN", "2027年6月30日", "フォークリフト", "単相100V")
 EVERYTHING = 25  # the cap on k: more than either client's passages, so a search returns them all
 
@@ -46,19 +45,19 @@ def _doc_ids(response) -> set[str]:
 
 
 def test_search_returns_the_best_passage_with_only_what_a_reader_needs(knowledge):
-    response = _search(knowledge, "acme", q="値引き率は?")
+    response = _search(knowledge, "acme", q="電源コネクタの形状は？")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     results = response.json()["results"]
     assert len(results) == 5
     assert all(set(hit) == {"doc_id", "title", "source", "date", "text"} for hit in results)
     first = results[0]
-    assert "値引き率は最大12%" in first.pop("text")
+    assert "単相200V 30A" in first.pop("text")
     assert first == {
-        "doc_id": "MEM-20261120-01",
-        "title": "価格方針メモ(社外秘・管理職限定)",
+        "doc_id": "SPC-20261105-01",
+        "title": "GPUサーバ導入 技術仕様書 v1.2",
         "source": "document",
-        "date": "2026-11-20",
+        "date": "2026-11-05",
     }
 
 

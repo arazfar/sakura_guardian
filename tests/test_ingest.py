@@ -35,7 +35,7 @@ def folder(tmp_path) -> Path:
 
 def test_ingest_reads_every_document_under_the_folder_into_one_file(folder, tmp_path):
     db = tmp_path / "data" / "kb.sqlite"  # the folder for the file is created
-    assert ingest(folder, db, HashEmbedder()) == (6, 19)
+    assert ingest(folder, db, HashEmbedder()) == (5, 18)
     assert [path.name for path in db.parent.iterdir()] == ["kb.sqlite"]
     with Store(db) as store:
         assert store.keyword_search("単相200V", k=1) == ["SPC-20261105-01#005"]
@@ -45,11 +45,11 @@ def test_ingesting_again_picks_up_added_and_removed_documents(folder, tmp_path):
     db = tmp_path / "kb.sqlite"
     ingest(folder, db, HashEmbedder())
     (folder / "documents" / "NEW-001.md").write_text(NEW_DOC, encoding="utf-8")
-    (folder / "documents" / "MEM-20261120-01.md").unlink()
-    assert ingest(folder, db, HashEmbedder()) == (6, 19)
+    (folder / "emails" / "EML-20261112-02.md").unlink()
+    assert ingest(folder, db, HashEmbedder()) == (5, 18)
     with Store(db) as store:
         assert store.keyword_search("オンサイト", k=10)[0] == "NEW-001#000"
-        assert not any(chunk_id.startswith("MEM-") for chunk_id in store.keyword_search("値引き率", k=100))
+        assert not any(chunk_id.startswith("EML-20261112-02") for chunk_id in store.keyword_search("メンテナンス", k=100))
 
 
 def test_an_empty_folder_gives_an_empty_knowledge_base(folder, tmp_path):

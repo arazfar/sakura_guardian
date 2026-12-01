@@ -39,7 +39,6 @@ def test_fixture_corpus_loads_sorted_by_id():
         "CHT-20261119-01",
         "EML-20261112-02",
         "EML-20261118-01",
-        "MEM-20261120-01",
         "MIN-20261110-01",
         "SPC-20261105-01",
     ]
@@ -66,7 +65,6 @@ def test_fixture_titles_follow_the_fallback_chain():
     assert by_id["SPC-20261105-01"].title == "GPUサーバ導入 技術仕様書 v1.2"  # front-matter title
     assert by_id["EML-20261118-01"].title == "【重要】GPUサーバ納期変更のご連絡"  # Subject: line
     assert by_id["MIN-20261110-01"].title == "架空商事 GPUサーバ導入案件 第3回定例会議 議事録"  # first heading
-    assert by_id["MEM-20261120-01"].title == "価格方針メモ(社外秘・管理職限定)"
     assert by_id["CHT-20261119-01"].title == "CHT-20261119-01"  # nothing else: the id
 
 

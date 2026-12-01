@@ -66,7 +66,7 @@ def built(harness):
 def test_seed_places_each_clients_sample_documents_in_its_own_folder(harness):
     acme = _relative_files(harness.client("acme").documents_dir)
     harbor = _relative_files(harness.client("harbor").documents_dir)
-    assert acme == _relative_files(DEMO_DOCUMENTS / "acme") and len(acme) == 6
+    assert acme == _relative_files(DEMO_DOCUMENTS / "acme") and len(acme) == 5
     assert harbor == _relative_files(DEMO_DOCUMENTS / "harbor") and len(harbor) == 3
     assert not set(acme) & set(harbor)
     assert all("ハーバー".encode() not in text for text in acme.values())
@@ -108,7 +108,7 @@ def test_a_build_never_reads_the_common_parent_or_another_clients_folder(built):
     (documents / "shared").mkdir()
     (documents / "shared" / "OUT-002.md").write_text(OUTSIDE_DOC.replace("OUT-001", "OUT-002"), encoding="utf-8")
     before = _doc_ids(built.client("acme"))
-    assert rebuild_knowledge(built.client("acme"), HashEmbedder()) == (6, 19)
+    assert rebuild_knowledge(built.client("acme"), HashEmbedder()) == (5, 18)
     assert _doc_ids(built.client("acme")) == before
     assert not any("秘密文書" in passage.text for passage in _passages(built.client("acme")))
 
@@ -116,11 +116,11 @@ def test_a_build_never_reads_the_common_parent_or_another_clients_folder(built):
 def test_edits_and_deletions_take_effect_without_touching_the_other_client(built):
     harbor_before = _file_hash(built.client("harbor").knowledge_path)
     documents = built.client("acme").documents_dir
-    (documents / "documents" / "MEM-20261120-01.md").unlink()
+    (documents / "emails" / "EML-20261112-02.md").unlink()
     (documents / "documents" / "OUT-001.md").write_text(OUTSIDE_DOC, encoding="utf-8")
-    assert rebuild_knowledge(built.client("acme"), HashEmbedder()) == (6, 19)
+    assert rebuild_knowledge(built.client("acme"), HashEmbedder()) == (5, 18)
     ids = _doc_ids(built.client("acme"))
-    assert "OUT-001" in ids and "MEM-20261120-01" not in ids
+    assert "OUT-001" in ids and "EML-20261112-02" not in ids
     assert _file_hash(built.client("harbor").knowledge_path) == harbor_before
     assert "OUT-001" not in _doc_ids(built.client("harbor"))
 
@@ -201,7 +201,7 @@ def test_build_rebuilds_one_clients_graph_and_knowledge_base_and_no_others(tmp_p
     assert cli.main(["--data-dir", str(data), "build", "acme"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "Seeded Acme and Harbor demo briefs and documents",
-        "Built acme: 3 nodes, 2 edges, 2 edge sources; 6 documents, 19 passages",
+        "Built acme: 3 nodes, 2 edges, 2 edge sources; 5 documents, 18 passages",
     ]
     settings = Settings(data)
     assert settings.client("acme").database_path.exists() and settings.client("acme").knowledge_path.exists()

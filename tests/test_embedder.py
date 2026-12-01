@@ -122,9 +122,9 @@ def test_hash_ignores_width_and_case_variants(hash_embedder):
 def test_hash_finds_fixture_passage_for_a_japanese_query(hash_embedder):
     passages = fixture_passages()
     matrix = hash_embedder.embed_passages([text for _, text in passages])
-    doc_id, text = passages[int(np.argmax(matrix @ hash_embedder.embed_query("値引き率は？")))]
-    assert doc_id == "MEM-20261120-01"
-    assert "値引き率" in text
+    doc_id, text = passages[int(np.argmax(matrix @ hash_embedder.embed_query("電源コネクタの形状は？")))]
+    assert doc_id == "SPC-20261105-01"
+    assert "電源コネクタの形状はNEMA L6-30" in text
 
 
 # --------------------------------------------------------------------------
@@ -192,7 +192,7 @@ def test_model_contract(model_embedder, model_index):
 @pytest.mark.parametrize(
     ("question", "doc_id", "needle"),
     [
-        ("値引き率は？", "MEM-20261120-01", "値引き率は最大12%"),
+        ("ラックの耐荷重は？", "SPC-20261105-01", "耐荷重は1ラックあたり1,000kg以上"),
         ("出荷が遅れた理由は何ですか？", "EML-20261118-01", "供給遅延"),
         ("サーバールームの温度はどの範囲に保つべき？", "SPC-20261105-01", "吸気温度"),
     ],
@@ -207,7 +207,7 @@ def test_model_ranks_the_right_passage_first_for_japanese(model_embedder, model_
 @pytest.mark.parametrize(
     ("question", "doc_id", "needle"),
     [
-        ("What is the maximum discount rate?", "MEM-20261120-01", "値引き率は最大12%"),
+        ("What connector type is required for power?", "SPC-20261105-01", "NEMA L6-30"),
         ("Why was the shipment delayed?", "EML-20261118-01", "供給遅延"),
         ("When is the staging environment down for maintenance?", "EML-20261112-02", "11月14日"),
     ],
