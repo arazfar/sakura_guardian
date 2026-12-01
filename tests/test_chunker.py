@@ -14,8 +14,8 @@ SENTENCE = "これは長い段落の中にある一つの文であり、途中�
 
 def make_doc(body: str, **overrides) -> Document:
     fields = dict(
-        id="DOC-1", source="document", doc_type="memo", date="2026-11-01", author="田中 美咲",
-        project="架空商事 GPUサーバ導入案件", title="DOC-1", body=body, path="x/DOC-1.md",
+        id="DOC-1", source="document", date="2026-11-01", project="架空商事 GPUサーバ導入案件",
+        title="DOC-1", body=body, path="x/DOC-1.md",
     )  # fmt: skip
     return Document(**{**fields, **overrides})
 

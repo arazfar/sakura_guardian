@@ -23,6 +23,9 @@ split it into passages, turn each passage into a vector and into keyword terms,
 store both in one SQLite file. A question is answered by searching the vectors
 (meaning) and the keywords (exact words) and merging the two rankings.
 
+A document is a Markdown file that starts with a front-matter block giving its
+`id`, `source` (`email`, `document`, `chat` or `minutes`), `date` and `project`.
+
 ## Demo in one minute
 
 ```sh

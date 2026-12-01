@@ -1,7 +1,5 @@
 """kb.retrieve: vector and keyword rankings fused by reciprocal rank."""
 
-from pathlib import Path
-
 import pytest
 
 from kb import retrieve

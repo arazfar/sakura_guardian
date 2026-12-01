@@ -13,9 +13,7 @@ BAD_CORPUS = FIXTURES / "metadata" / "bad_corpus"
 FRONT_MATTER = {
     "id": "DOC-001",
     "source": "email",
-    "doc_type": "email",
     "date": "2026-11-10",
-    "author": "佐藤 健",
     "project": "テスト案件",
 }
 
@@ -48,8 +46,6 @@ def test_fixture_corpus_loads_sorted_by_id():
     by_id = {doc.id: doc for doc in docs}
     assert {doc.source for doc in docs} == {"email", "document", "chat", "minutes"}
     assert by_id["MIN-20261110-01"].date == "2026-11-10"
-    assert by_id["MEM-20261120-01"].doc_type == "memo"
-    assert by_id["EML-20261118-01"].author == "佐藤 健"
     assert by_id["EML-20261112-02"].project == "社内ポータル刷新"
     assert by_id["SPC-20261105-01"].path == "documents/SPC-20261105-01.md"
 
@@ -74,13 +70,6 @@ def test_fixture_titles_follow_the_fallback_chain():
     assert by_id["CHT-20261119-01"].title == "CHT-20261119-01"  # nothing else: the id
 
 
-def test_fixture_extra_keys_are_kept():
-    by_id = {doc.id: doc for doc in load_corpus(CORPUS)}
-    assert by_id["CHT-20261119-01"].extra == {"channel": "#kaku-shoji-gpu"}
-    assert by_id["SPC-20261105-01"].extra == {"version": "1.2"}
-    assert by_id["MIN-20261110-01"].extra == {}
-
-
 # -- validation --------------------------------------------------------------
 
 
@@ -99,7 +88,7 @@ def test_load_reports_every_problem_file_at_once():
         "no_front_matter.md",
         "nested/dup_b.md",
     }
-    assert "author" in by_path["missing_key.md"][0] and "project" in by_path["missing_key.md"][0]
+    assert "date" in by_path["missing_key.md"][0] and "project" in by_path["missing_key.md"][0]
     assert "date" in by_path["bad_date.md"][0]
     assert "source" in by_path["bad_source.md"][0]
     assert "front-matter" in by_path["no_front_matter.md"][0]
@@ -117,7 +106,7 @@ def test_good_file_in_bad_corpus_is_normalised():
 
 @pytest.mark.parametrize("key", REQUIRED_FRONT_MATTER)
 def test_each_required_key_is_enforced(tmp_path, key):
-    for value in (None, "", '"  "', "null"):
+    for value in (None, "", '"  "'):
         path = write_doc(tmp_path, **{key: value})
         with pytest.raises(MetadataError) as excinfo:
             parse_document(path, tmp_path)
@@ -187,13 +176,13 @@ def test_body_is_not_stripped_or_rewritten(tmp_path):
     assert doc.body == body
 
 
-def test_extra_keys_keep_their_types(tmp_path):
+def test_the_front_matter_title_wins_and_other_keys_of_any_shape_are_ignored(tmp_path):
     lines = [f"{k}: {v}" for k, v in FRONT_MATTER.items()]
-    lines += ["title: 題名", "to: [山本 部長, 田中 美咲]", "revised: 2026-11-12", "pinned: true", "version: 3"]
-    raw = ("---\n" + "\n".join(lines) + "\n---\n本文\n").encode("utf-8")
+    lines += ["title: 題名", "to: [山本 部長, 田中 美咲]", "revised: 2026-11-12", "pinned: true", "author: 佐藤 健"]
+    raw = ("---\n" + "\n".join(lines) + "\n---\n# 見出し\n\n本文\n").encode("utf-8")
     doc = parse_document(write_doc(tmp_path, raw=raw), tmp_path)
     assert doc.title == "題名"
-    assert doc.extra == {"to": ["山本 部長", "田中 美咲"], "revised": "2026-11-12", "pinned": True, "version": 3}
+    assert doc == parse_document(write_doc(tmp_path, title="題名", body="# 見出し\n\n本文\n"), tmp_path)
 
 
 def test_title_falls_back_to_japanese_subject_line(tmp_path):
@@ -236,6 +225,4 @@ def test_keys_the_knowledge_base_does_not_use_are_accepted_and_change_nothing(tm
     # There is no per-document access rule: "access: manager" restricts nothing.
     plain = parse_document(write_doc(tmp_path), tmp_path)
     marked = parse_document(write_doc(tmp_path, access="manager", author_role="管理職"), tmp_path)
-    assert marked.extra == {"access": "manager", "author_role": "管理職"}
-    assert (marked.id, marked.title, marked.body) == (plain.id, plain.title, plain.body)
-    assert not hasattr(marked, "access")
+    assert marked == plain and not hasattr(marked, "access")

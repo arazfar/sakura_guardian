@@ -7,34 +7,23 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 
-# Front-matter keys every document file must carry (see brief.md, "Corpus").
-REQUIRED_FRONT_MATTER = (
-    "id",
-    "source",
-    "doc_type",
-    "date",
-    "author",
-    "project",
-)
+# Front-matter keys every document file must carry. Other keys are allowed and ignored.
+REQUIRED_FRONT_MATTER = ("id", "source", "date", "project")
 
 
 @dataclass(frozen=True)
 class Document:
-    """One file: its front-matter plus the untouched body text."""
+    """One file: what its front-matter says about it, plus the untouched body text."""
 
     id: str
     source: str  # normalised: "email" | "document" | "chat" | "minutes"
-    doc_type: str  # e.g. "email", "minutes", "chat", "proposal", "spec", "memo"
     date: str  # ISO 8601 calendar date, "YYYY-MM-DD"
-    author: str
     project: str
-    title: str  # front-matter `title`, else first heading / subject, else id
-    body: str  # everything after the front-matter block, byte-for-byte
-    path: str  # POSIX path relative to the folder that was ingested
-    extra: dict[str, Any] = field(default_factory=dict)  # other front-matter keys
+    title: str  # front-matter `title`, else the mail subject, else the first heading, else the id
+    body: str  # everything after the front-matter block, as written
+    path: str  # POSIX path relative to the folder that was read
 
 
 @dataclass(frozen=True)

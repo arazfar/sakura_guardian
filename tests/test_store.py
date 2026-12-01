@@ -11,8 +11,8 @@ from kb.store import Store, search_terms
 
 def _doc(doc_id: str, body: str, date: str) -> Document:
     return Document(
-        id=doc_id, source="document", doc_type="memo", date=date, author="佐藤 健",
-        project="GPU案件", title=f"{doc_id} title", body=body, path=f"documents/{doc_id}.md",
+        id=doc_id, source="document", date=date, project="GPU案件",
+        title=f"{doc_id} title", body=body, path=f"documents/{doc_id}.md",
     )  # fmt: skip
 
 
