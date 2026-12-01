@@ -3,7 +3,8 @@
 One knowledge base per client. A person asks a question in Japanese or English
 and gets the passages that answer it from **their own client's** documents, each
 with its source. They can also look up a project, follow a relationship, and see
-which file supports it.
+which file supports it. With the ai& API configured, a model writes the answer
+from those passages, too.
 
 Which client is decided by the bearer token and by nothing else. Another
 client's data never enters a build or a response.
@@ -40,7 +41,9 @@ embedding model (about 165 MB).
 1. Paste **Acme's** token into トークン. The banner now says only acme's
    knowledge is loaded.
 2. Click a question, for example 顧客の電源要件は？. The passages appear with
-   their source: kind, document title, date.
+   their source: kind, document title, date. With the ai& API configured
+   (see Options), the answer the model wrote from them appears above, with its
+   決定事項 and 注意点.
 3. In グラフ, search `Atlas` and click it: `—OWNED_BY→ Mira Chen`, 出典: `atlas.json`.
 4. Paste **Harbor's** token over Acme's. The same question and the same lookup
    are asked again: the owner is now Noah Reed, and the passages come from
@@ -74,12 +77,29 @@ curl -s --get -H "Authorization: Bearer ${HARBOR_TOKEN}" --data-urlencode 'q=納
 
 Acme's first passage says 納期は2027年2月15日, Harbor's says 納期は2027年6月30日.
 
+With the ai& API configured (below), the same question gets a written answer:
+
+```sh
+curl -s -H "Authorization: Bearer ${ACME_TOKEN}" -H "Content-Type: application/json" \
+  -d '{"question": "納期は？"}' http://127.0.0.1:8000/knowledge/answer'
+```
+
+```json
+{"answer": "納期は2027年2月15日です。", "decisions": ["…"], "cautions": ["…"], "citations": [{"doc_id": "MIN-20261110-01", "title": "…", "source": "minutes", "date": "2026-11-10", "text": "納期は2027年2月15日…"}]}
+```
+
+The model is given only the question and that client's five best passages. What
+it writes back is one JSON object — the answer, the decisions it rests on, the
+cautions, and the numbers of the passages it used; the citations shown are
+always the stored passages themselves.
+
 | Route | Returns |
 |---|---|
-| `GET /me` | the client the token belongs to |
+| `GET /me` | the client the token belongs to, and whether answers are written |
 | `GET /search?q=` | projects and people whose name or ID contains `q` (at most 25) |
 | `GET /nodes/{id}/neighbors` | the node, its relationships, and the files that support each |
 | `GET /knowledge/search?q=&k=` | the `k` best passages (default 5, at most 25): `doc_id`, `title`, `source`, `date`, `text` |
+| `POST /knowledge/answer` | `{"question": "…"}` → the answer, its 決定事項, its 注意点, and the passages it cited |
 
 Every route needs `Authorization: Bearer <token>`; without a valid one the
 answer is 401. A `client=` parameter, a header or a path in the request changes
@@ -90,8 +110,10 @@ nothing.
 - `src/sakura_guardian/` is the client boundary: `credentials.py` (token →
   client), `config.py` (the two clients and their folders), `source.py`,
   `extraction.py`, `store.py` and `importer.py` (briefs → project graph),
-  `knowledge.py` (the document search route), `demo.py` and `demo_documents/`
-  (sample data), `cli.py`, `api.py`, and the page in `knowledge_ui/`.
+  `knowledge.py` (the document search and the answer routes),
+  `synthesizer.py` (the ai& client, the prompt, the reply it accepts),
+  `demo.py` and `demo_documents/` (sample data), `cli.py`, `api.py`, and the
+  page in `knowledge_ui/`.
 - `kb/` knows nothing about clients: `metadata.py` reads a document,
   `chunker.py` splits it, `embedder.py` makes vectors, `store.py` is the SQLite
   file, `retrieve.py` searches it, `ingest.py` runs the four steps for one folder.
@@ -106,6 +128,15 @@ nothing.
 - `uv run sakura-guardian demo start --port 8020` serves on another port, and
   `SAKURA_DATA_DIR=/some/folder` keeps the data somewhere other than
   `~/.local/share/sakura-guardian`.
+- **Written answers** need the ai& API, reached through an OpenAI-compatible
+  client. Set `AIAND_BASE_URL`, `AIAND_MODEL` and `AIAND_API_KEY` — as
+  environment variables, or with the same keys in a `.env` file in the folder
+  you run the command from (a real variable always wins over the file).
+  `AIAND_TIMEOUT` (seconds, default 60) is optional. Without all three the
+  feature stays off, `GET /me` says so, and the page keeps showing the
+  passages alone; the settings are re-read on every request, so no restart is
+  needed to turn it on or off. Be aware of what this sends out: the five
+  passages of the asking client's documents, and the question.
 - After using this branch, the full version needs its knowledge base ingested
   again: both keep it in `knowledge/<client>.sqlite`, in different formats.
 - `EMBED_BACKEND=hash` works without the model (keyword-like matching only). Set
@@ -117,8 +148,10 @@ nothing.
 
 ## Deliberately not here
 
-- **No written answer yet.** The page shows the passages; an LLM that answers
-  from them is the next step.
+- **The answer is only as good as the passages.** The model must ground its
+  answer in the five retrieved passages and say when they do not contain it;
+  there is no checker beyond that, and no conversation: one question, one
+  answer.
 - **Access is per client only.** Whoever holds a client's token can read all of
   that client's documents. There are no users and no per-document permissions.
 - No real file server, no watching for new files, no deployment. The server

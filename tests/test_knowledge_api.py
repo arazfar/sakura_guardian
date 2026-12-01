@@ -22,20 +22,6 @@ HARBOR_ONLY = ("ハーバー工業", "無線LAN", "2027年6月30日", "フォー
 EVERYTHING = 25  # the cap on k: more than either client's passages, so a search returns them all
 
 
-@pytest.fixture
-def hash_backend(monkeypatch):
-    """The server asks ``get_embedder()`` for its embedder: make that the HashEmbedder."""
-    monkeypatch.setenv("EMBED_BACKEND", "hash")
-
-
-@pytest.fixture
-def knowledge(harness, hash_backend):
-    """The API harness, with each client's knowledge base built from its own seeded documents."""
-    for client in CLIENT_NAMES:
-        rebuild_knowledge(harness.client(client), HashEmbedder())
-    return harness
-
-
 def _search(harness, client, **params):
     return harness.get(client, "/knowledge/search", params=params)
 

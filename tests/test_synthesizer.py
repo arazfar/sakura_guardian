@@ -1,0 +1,61 @@
+"""The ai& settings: where they come from, and when they leave the feature off."""
+
+from __future__ import annotations
+
+from sakura_guardian.synthesizer import LLMConfig, llm_config
+
+
+def test_the_settings_can_come_from_a_dotenv_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(
+        "# the ai& demo\n"
+        "AIAND_BASE_URL=https://api.example.invalid/v1\n"
+        'AIAND_MODEL="glm-test"\n'
+        "AIAND_API_KEY='key-from-file'\n"
+        "AIAND_TIMEOUT=12.5\n",
+        encoding="utf-8",
+    )
+    assert llm_config() == LLMConfig(
+        base_url="https://api.example.invalid/v1",
+        api_key="key-from-file",
+        model="glm-test",
+        timeout=12.5,
+    )
+
+
+def test_a_real_environment_variable_wins_over_the_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(
+        "AIAND_BASE_URL=https://file.invalid/v1\nAIAND_MODEL=glm-file\nAIAND_API_KEY=key-file\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AIAND_API_KEY", "key-shell")
+    monkeypatch.setenv("AIAND_MODEL", "glm-shell")
+    assert llm_config() == LLMConfig(
+        base_url="https://file.invalid/v1", api_key="key-shell", model="glm-shell"
+    )
+
+
+def test_partial_settings_leave_the_feature_off(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(
+        "AIAND_BASE_URL=https://api.example.invalid/v1\nAIAND_MODEL=glm-test\n",
+        encoding="utf-8",
+    )
+    assert llm_config() is None  # no key: the whole feature stays off
+
+
+def test_an_unparsable_timeout_falls_back_to_the_default(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AIAND_BASE_URL", "https://api.example.invalid/v1")
+    monkeypatch.setenv("AIAND_MODEL", "glm-test")
+    monkeypatch.setenv("AIAND_API_KEY", "key")
+    monkeypatch.setenv("AIAND_TIMEOUT", "soon")
+    assert llm_config() == LLMConfig(
+        base_url="https://api.example.invalid/v1", api_key="key", model="glm-test"
+    )
+
+
+def test_without_settings_or_a_file_there_is_no_configuration(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert llm_config() is None

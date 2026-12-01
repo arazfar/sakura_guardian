@@ -11,12 +11,15 @@ const SCOPE_TEXT = {
 };
 const NO_DOCUMENTS = "このクライアントの資料はまだ読み込まれていません。資料を取り込んでから、もう一度質問してください。";
 const NO_GRAPH = "このクライアントのグラフはまだ作成されていません。グラフを作成してから、もう一度検索してください。";
+const NOTHING_FOUND = "関連する箇所は見つかりませんでした。別の言葉で質問してみてください。";
+const RAW_HINT = "質問に関連する箇所を、資料からそのまま表示しています。";
+const CITED_HINT = "回答の根拠となった箇所を、資料からそのまま表示しています。";
 
 const $ = (id) => document.getElementById(id);
 
-// Kept in memory only. `token` is the last one the server accepted; the rest is what to
-// repeat when the token changes to another client's.
-const state = { token: "", question: "", lookup: "", nodeId: "" };
+// Kept in memory only. `token` is the last one the server accepted; `synthesis` is whether the
+// server writes answers; the rest is what to repeat when the token changes to another client's.
+const state = { token: "", synthesis: false, question: "", lookup: "", nodeId: "" };
 let nodes = []; // the last node search, for "back to results"
 
 function el(tag, className, text) {
@@ -41,12 +44,19 @@ function problem(status, notLoaded) {
 // Only the newest reply of each kind is used, and none asked with a token that is no longer
 // current: a slow answer for the previous client can never land under the new banner.
 const newest = {};
-async function get(kind, path, token = state.token) {
+async function get(kind, path, token = state.token, send = null) {
   const turn = (newest[kind] = (newest[kind] || 0) + 1);
   let status = 0; // stays 0 when the server cannot be reached
   let body = null;
+  const headers = { Authorization: "Bearer " + token };
+  if (send) headers["Content-Type"] = "application/json";
   try {
-    const response = await fetch(path, { headers: { Authorization: "Bearer " + token }, cache: "no-store" });
+    const response = await fetch(path, {
+      method: send ? "POST" : "GET",
+      headers,
+      body: send ? JSON.stringify(send) : undefined,
+      cache: "no-store",
+    });
     status = response.status;
     if (response.ok) body = await response.json();
   } catch (error) {
@@ -76,6 +86,7 @@ async function checkToken() {
   if (!reply || candidate !== $("token").value.trim()) return; // the field changed while waiting
   if (reply.status !== 200) {
     state.token = "";
+    state.synthesis = false;
     showScope(!candidate ? "idle" : reply.status === 401 ? "wrong" : "offline");
     $("answer").hidden = true; // nothing of the previous client stays on the page
     $("passages").replaceChildren();
@@ -83,6 +94,7 @@ async function checkToken() {
     return;
   }
   state.token = candidate;
+  state.synthesis = reply.body.answer === true;
   showScope("ok", reply.body.client);
   // The demo's key moment: the same question and the same lookup, now for this client.
   if (state.question) ask(state.question);
@@ -110,20 +122,43 @@ function passage(hit) {
   return item;
 }
 
+// The written answer: its text, its 決定事項 and 注意点, and the passages it rests on.
+function showAnswer(body, started) {
+  $("synth-text").textContent = body.answer;
+  $("synthesis").hidden = !body.answer;
+  $("decisions").replaceChildren(...body.decisions.map((text) => el("li", "", text)));
+  $("decisions-block").hidden = body.decisions.length === 0;
+  $("cautions").replaceChildren(...body.cautions.map((text) => el("li", "", text)));
+  $("cautions-block").hidden = body.cautions.length === 0;
+  $("hint").textContent = CITED_HINT;
+  $("passages").replaceChildren(...body.citations.map(passage));
+  if (!body.answer && body.citations.length === 0) return say("ask-status", NOTHING_FOUND, true);
+  say("ask-status", body.citations.length + "件 · " + Math.round(performance.now() - started) + " ms");
+}
+
 async function ask(question) {
   state.question = question;
   $("question").textContent = question;
   $("question").hidden = false;
   if (!state.token) return $("token").focus(); // asked again as soon as a token is accepted
   $("answer").hidden = false;
+  $("synthesis").hidden = true;
   $("passages").replaceChildren();
-  say("ask-status", "検索中…");
   const started = performance.now();
+  if (state.synthesis) {
+    say("ask-status", "回答を生成中…");
+    const written = await get("ask", "/knowledge/answer", state.token, { question });
+    if (written && written.status === 200) return showAnswer(written.body, started);
+    // Any other reply falls through to the passages below, as the page shows them without the feature.
+    if (written && written.status !== 503) return say("ask-status", problem(written.status, NO_DOCUMENTS), true);
+  }
+  say("ask-status", "検索中…");
   const reply = await get("ask", "/knowledge/search?" + new URLSearchParams({ q: question, k: 5 }));
   if (!reply) return;
   if (reply.status !== 200) return say("ask-status", problem(reply.status, NO_DOCUMENTS), true);
   const hits = reply.body.results.slice(0, 5);
-  if (hits.length === 0) return say("ask-status", "関連する箇所は見つかりませんでした。別の言葉で質問してみてください。", true);
+  if (hits.length === 0) return say("ask-status", NOTHING_FOUND, true);
+  $("hint").textContent = RAW_HINT;
   $("passages").replaceChildren(...hits.map(passage));
   say("ask-status", hits.length + "件 · " + Math.round(performance.now() - started) + " ms");
 }

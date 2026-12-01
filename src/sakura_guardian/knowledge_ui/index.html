@@ -25,9 +25,20 @@
       </section>
       <p id="question" class="bubble" hidden></p>
       <section id="answer" class="answer" hidden>
+        <div id="synthesis" class="synthesis" hidden>
+          <p id="synth-text" class="synth-text"></p>
+          <div id="decisions-block" class="synth-block" hidden>
+            <h3>決定事項</h3>
+            <ul id="decisions"></ul>
+          </div>
+          <div id="cautions-block" class="synth-block" hidden>
+            <h3>注意点</h3>
+            <ul id="cautions"></ul>
+          </div>
+        </div>
         <div class="answer-head">
           <h2>出典</h2>
-          <p class="hint">質問に関連する箇所を、資料からそのまま表示しています。</p>
+          <p id="hint" class="hint">質問に関連する箇所を、資料からそのまま表示しています。</p>
           <p id="ask-status" class="status" role="status"></p>
         </div>
         <ol id="passages"></ol>

@@ -16,6 +16,7 @@ from .demo import DemoSeedError, seed_demo
 from .extraction import ExtractionError
 from .importer import rebuild_client, rebuild_knowledge
 from .source import SourceReadError
+from .synthesizer import llm_config
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -106,6 +107,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             for client in CLIENT_NAMES:
                 print(_build(settings, client))
             print(f"\nOpen http://127.0.0.1:{args.port}/ and paste one of these tokens:")
+            config = llm_config()
+            if config is not None:
+                print(f"Answer synthesis: on, model {config.model} via the ai& API")
+            else:
+                print(
+                    "Answer synthesis: off; set AIAND_BASE_URL, AIAND_MODEL and"
+                    " AIAND_API_KEY to turn it on"
+                )
             for client in CLIENT_NAMES:
                 token = token_for_client(settings.credentials_path, client)
                 print(f"{client}: {token}", flush=True)

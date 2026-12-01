@@ -44,12 +44,24 @@ def test_the_page_offers_a_token_the_demo_questions_and_a_graph_lookup_and_no_ro
 
 def test_the_script_asks_only_for_what_the_page_shows(harness):
     script = _get(harness, "ui.js").text
-    for route in ('"/me"', '"/knowledge/search?"', '"/search?"', '"/nodes/"'):
+    for route in ('"/me"', '"/knowledge/search?"', '"/knowledge/answer"', '"/search?"', '"/nodes/"'):
         assert route in script
     assert "new URLSearchParams({ q: question, k: 5 })" in script  # no role, at most five passages
     # A passage shows its source kind, date, title and text: no ranks, scores, ids, authors or sections.
     for hidden in ("role", "rank", "score", "chunk_id", "doc_id", "author", "section"):
         assert hidden not in script
+
+
+def test_the_page_has_an_answer_card_above_the_sources(harness):
+    page = _get(harness).text
+    for part in ('id="synthesis"', 'id="synth-text"', 'id="decisions"', 'id="cautions"', "決定事項", "注意点"):
+        assert part in page
+    assert page.index('id="synthesis"') < page.index("<h2>出典</h2>") < page.index('id="passages"')
+    script = _get(harness, "ui.js").text
+    # The card is filled from the server's reply only, and everything the server returns
+    # (answer, decisions, cautions, citations) is set as text, never parsed as markup.
+    for part in ("synth-text", "body.decisions", "body.cautions", "body.citations", "回答を生成中…"):
+        assert part in script
 
 
 def test_the_page_holds_no_token_and_no_client_data(harness):
