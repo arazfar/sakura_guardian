@@ -86,7 +86,7 @@ class StandInLLM:
 
     def __init__(self) -> None:
         self.requests: list[dict] = []
-        self.reply: dict = {"answer": "", "decisions": [], "cautions": [], "cites": []}
+        self.reply: dict = {"answer": "", "cautions": [], "cites": []}
         self.raw: str | None = None
         self.status: int = 200
         self._server: ThreadingHTTPServer | None = None

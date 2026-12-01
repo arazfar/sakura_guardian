@@ -130,7 +130,7 @@ input::placeholder { color: #9aa1ac; }
   font-size: 13px;
 }
 
-/* The written answer: the model's text, then its 決定事項 and 注意点, above the passages. */
+/* The written answer: the model's text, then its 注意点, above the passages. */
 .synthesis {
   margin-bottom: 14px;
   padding: 12px 16px;
@@ -139,15 +139,15 @@ input::placeholder { color: #9aa1ac; }
   background: var(--pink-soft);
 }
 .synth-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.synth-block { margin-top: 10px; }
-.synth-block h3 { color: var(--pink); font-size: 12px; font-weight: 600; }
-.synth-block li {
+.cautions-block { margin-top: 10px; }
+.cautions-block h3 { color: var(--pink); font-size: 12px; font-weight: 600; }
+.cautions-block li {
   margin-top: 2px;
   padding-left: 14px;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.synth-block li::before { content: "・"; margin: 0 4px 0 -14px; color: var(--pink); }
+.cautions-block li::before { content: "・"; margin: 0 4px 0 -14px; color: var(--pink); }
 
 .passage { margin-top: 16px; }
 .source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; }

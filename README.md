@@ -43,7 +43,7 @@ embedding model (about 165 MB).
 2. Click a question, for example 顧客の電源要件は？. The passages appear with
    their source: kind, document title, date. With the ai& API configured
    (see Options), the answer the model wrote from them appears above, with its
-   決定事項 and 注意点. Questions and answers pile up like a chat; switching
+   注意点. Questions and answers pile up like a chat; switching
    to another client's token starts the conversation over.
 3. In グラフ, search `Atlas` and click it: `—OWNED_BY→ Mira Chen`, 出典: `atlas.json`.
 4. Paste **Harbor's** token over Acme's. The same question and the same lookup
@@ -86,12 +86,12 @@ curl -s -H "Authorization: Bearer ${ACME_TOKEN}" -H "Content-Type: application/j
 ```
 
 ```json
-{"answer": "納期は2027年2月15日です。", "decisions": ["…"], "cautions": ["…"], "citations": [{"doc_id": "MIN-20261110-01", "title": "…", "source": "minutes", "date": "2026-11-10", "text": "納期は2027年2月15日…"}]}
+{"answer": "納期は2027年2月15日です。", "cautions": ["…"], "citations": [{"doc_id": "MIN-20261110-01", "title": "…", "source": "minutes", "date": "2026-11-10", "text": "納期は2027年2月15日…"}]}
 ```
 
 The model is given only the question and that client's five best passages. What
-it writes back is one JSON object — the answer, the decisions it rests on, the
-cautions, and the numbers of the passages it used; the citations shown are
+it writes back is one JSON object — the answer, its cautions, and the numbers
+of the passages it used; the citations shown are
 always the stored passages themselves.
 
 | Route | Returns |
@@ -100,7 +100,7 @@ always the stored passages themselves.
 | `GET /search?q=` | projects and people whose name or ID contains `q` (at most 25) |
 | `GET /nodes/{id}/neighbors` | the node, its relationships, and the files that support each |
 | `GET /knowledge/search?q=&k=` | the `k` best passages (default 5, at most 25): `doc_id`, `title`, `source`, `date`, `text` |
-| `POST /knowledge/answer` | `{"question": "…"}` → the answer, its 決定事項, its 注意点, and the passages it cited |
+| `POST /knowledge/answer` | `{"question": "…"}` → the answer, its 注意点, and the passages it cited |
 
 Every route needs `Authorization: Bearer <token>`; without a valid one the
 answer is 401. A `client=` parameter, a header or a path in the request changes

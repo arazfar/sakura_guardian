@@ -6,8 +6,8 @@ built by the operator with ``sakura-guardian build <client>``. This module only
 reads it. Whoever holds a client's token may read all of that client's passages.
 
 ``POST /knowledge/answer`` goes one step further: the five passages a question
-retrieves are given to the configured ai& model, which writes the answer, its
-decisions and its cautions, and says which passages it used. The model is off
+retrieves are given to the configured ai& model, which writes the answer and
+its cautions, and says which passages it used. The model is off
 until the operator configures it (``synthesizer.py``); without it the route says
 503 and the page keeps showing the passages alone.
 
@@ -60,7 +60,6 @@ class AnswerRequest(BaseModel):
 
 class AnswerResponse(BaseModel):
     answer: str
-    decisions: list[str]
     cautions: list[str]
     citations: list[KnowledgeHit]
 
@@ -149,7 +148,7 @@ def add_knowledge_routes(app: FastAPI, settings: Settings, authenticated_client:
             raise HTTPException(status_code=503, detail="Knowledge base unavailable") from exc
         if not passages:
             # Nothing was found to answer from; the model is not asked.
-            return AnswerResponse(answer="", decisions=[], cautions=[], citations=[])
+            return AnswerResponse(answer="", cautions=[], citations=[])
         started = time.perf_counter()
         try:
             synthesis = synthesizer.synthesize(request.question, passages)
@@ -165,7 +164,6 @@ def add_knowledge_routes(app: FastAPI, settings: Settings, authenticated_client:
             cited = list(passages)
         return AnswerResponse(
             answer=synthesis.answer,
-            decisions=list(synthesis.decisions),
             cautions=list(synthesis.cautions),
             citations=[_hit(passage) for passage in cited],
         )

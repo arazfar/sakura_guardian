@@ -10,8 +10,8 @@ so, and the page keeps showing passages as it does without this module.
 
 The model only ever receives the question and the passages retrieved for the
 asking client — five of them, from that client's own knowledge base. What it
-writes back must be one JSON object: the answer, the decisions it rests on, the
-cautions, and the numbers of the passages it used. Nothing else reaches the
+writes back must be one JSON object: the answer, its cautions, and the numbers
+of the passages it used. Nothing else reaches the
 caller: a number that points at no passage is dropped, and the citations shown
 are always the stored passages themselves, never anything the model wrote.
 """
@@ -47,14 +47,13 @@ SOURCE_NAMES = {"email": "メール", "minutes": "議事録", "chat": "チャッ
 
 SYSTEM_PROMPT = """あなたは社内資料のアシスタントです。質問には、示された資料の抜粋だけを根拠に答えます。
 
-- 抜粋にないことを書いてはいけません。答えが抜粋にない場合は、answerにその旨（例: 「資料にその情報はありません」）とだけ書き、decisions・cautions・citesを空にします。
+- 抜粋にないことを書いてはいけません。答えが抜粋にない場合は、answerにその旨（例: 「資料にその情報はありません」）とだけ書き、cautions・citesを空にします。
 - answerは質問と同じ言語で書きます。
-- decisionsには、抜粋から確認できる決定事項を書きます。
 - cautionsには、注意点やまだ確認できていないことを書きます。
 - citesには、回答の根拠にした抜粋の番号（1から始まる）を書きます。
 
 それ以外のテキストは書かず、次の形のJSONだけを返してください:
-{"answer": 文字列, "decisions": [文字列], "cautions": [文字列], "cites": [番号]}"""
+{"answer": 文字列, "cautions": [文字列], "cites": [番号]}"""
 
 
 class SynthesisError(RuntimeError):
@@ -124,7 +123,6 @@ class Synthesis:
     """What the model wrote back, and which passages (1-based) the answer rests on."""
 
     answer: str
-    decisions: list[str]
     cautions: list[str]
     cites: list[int]
 
@@ -186,7 +184,6 @@ def _parse(text: str, passage_count: int) -> Synthesis:
         raise SynthesisError(f"the reply has no answer string: {str(data)[:120]!r}")
     return Synthesis(
         answer=answer,
-        decisions=_strings(data.get("decisions")),
         cautions=_strings(data.get("cautions")),
         cites=_cites(data.get("cites"), passage_count),
     )

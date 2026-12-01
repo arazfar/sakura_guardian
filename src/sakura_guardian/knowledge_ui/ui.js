@@ -158,12 +158,10 @@ function setStatus(turn, text, isProblem = false) {
   status.classList.toggle("problem", isProblem);
 }
 
-// The written answer: its text, its 決定事項 and 注意点, and the passages it rests on.
+// The written answer: its text, its 注意点, and the passages it rests on.
 function showAnswer(turn, body, started) {
   turn.querySelector(".synth-text").textContent = body.answer;
   turn.querySelector(".synthesis").hidden = !body.answer;
-  turn.querySelector(".decisions").replaceChildren(...body.decisions.map((text) => el("li", "", text)));
-  turn.querySelector(".decisions-block").hidden = body.decisions.length === 0;
   turn.querySelector(".cautions").replaceChildren(...body.cautions.map((text) => el("li", "", text)));
   turn.querySelector(".cautions-block").hidden = body.cautions.length === 0;
   turn.querySelector(".hint").textContent = CITED_HINT;

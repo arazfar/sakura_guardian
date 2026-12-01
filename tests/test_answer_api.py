@@ -52,10 +52,9 @@ def test_with_the_aiand_settings_the_feature_is_on(answers, harness):
     assert harness.get("acme", "/me").json() == {"client": "acme", "answer": True}
 
 
-def test_the_answer_comes_back_with_its_decisions_cautions_and_citations(harness, answers):
+def test_the_answer_comes_back_with_its_cautions_and_citations(harness, answers):
     answers.reply = {
         "answer": "納期は" + ACME_ONLY + "です。",
-        "decisions": ["納期を確定する"],
         "cautions": ["設置場所の確保はまだ"],
         "cites": [1, 2],
     }
@@ -63,9 +62,8 @@ def test_the_answer_comes_back_with_its_decisions_cautions_and_citations(harness
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     body = response.json()
-    assert set(body) == {"answer", "decisions", "cautions", "citations"}
+    assert set(body) == {"answer", "cautions", "citations"}
     assert body["answer"] == "納期は" + ACME_ONLY + "です。"
-    assert body["decisions"] == ["納期を確定する"]
     assert body["cautions"] == ["設置場所の確保はまだ"]
     # The citations are the passages the model pointed at, in the search's own order.
     assert _doc_ids(body["citations"]) == _doc_ids(_search(harness, "acme")[:2])
@@ -73,7 +71,7 @@ def test_the_answer_comes_back_with_its_decisions_cautions_and_citations(harness
 
 
 def test_the_model_is_shown_only_the_asking_clients_passages(harness, answers):
-    answers.reply = {"answer": "納期について", "decisions": [], "cautions": [], "cites": [1]}
+    answers.reply = {"answer": "納期について", "cautions": [], "cites": [1]}
     acme = _ask(harness, "acme")
     harbor = _ask(harness, "harbor")
     assert acme.status_code == harbor.status_code == 200
@@ -92,7 +90,7 @@ def test_the_model_is_shown_only_the_asking_clients_passages(harness, answers):
 
 
 def test_caller_hints_cannot_point_the_answer_at_another_client(harness, answers):
-    answers.reply = {"answer": "納期は" + ACME_ONLY + "です。", "decisions": [], "cautions": [], "cites": [1]}
+    answers.reply = {"answer": "納期は" + ACME_ONLY + "です。", "cautions": [], "cites": [1]}
     response = harness.http.post(
         "/knowledge/answer",
         json={"question": QUESTION, "client": "harbor", "folder": str(harness.client("harbor").documents_dir)},
@@ -133,7 +131,7 @@ def test_a_reply_that_is_not_the_agreed_json_is_a_generic_503(harness, answers):
 
 def test_a_reply_wrapped_in_a_code_fence_is_still_used(harness, answers):
     answers.raw = "```json\n" + json.dumps(
-        {"answer": "納期は" + ACME_ONLY + "です。", "decisions": [], "cautions": [], "cites": [1]},
+        {"answer": "納期は" + ACME_ONLY + "です。", "cautions": [], "cites": [1]},
         ensure_ascii=False,
     ) + "\n```"
     response = _ask(harness, "acme")
@@ -143,13 +141,13 @@ def test_a_reply_wrapped_in_a_code_fence_is_still_used(harness, answers):
 
 
 def test_cites_out_of_range_or_repeated_point_only_at_real_passages(harness, answers):
-    answers.reply = {"answer": "納期について", "decisions": [], "cautions": [], "cites": [99, 1, 1, "2"]}
+    answers.reply = {"answer": "納期について", "cautions": [], "cites": [99, 1, 1, "2"]}
     body = _ask(harness, "acme").json()
     assert _doc_ids(body["citations"]) == _doc_ids(_search(harness, "acme")[:2])
 
 
 def test_a_model_that_cites_nothing_shows_the_passages_it_was_given(harness, answers):
-    answers.reply = {"answer": "納期は" + ACME_ONLY + "です。", "decisions": [], "cautions": [], "cites": []}
+    answers.reply = {"answer": "納期は" + ACME_ONLY + "です。", "cautions": [], "cites": []}
     body = _ask(harness, "acme").json()
     assert len(body["citations"]) == 5
     assert _doc_ids(body["citations"]) == _doc_ids(_search(harness, "acme"))
