@@ -1,11 +1,8 @@
-"""Shared data contract for the knowledge-base pipeline.
+"""The three shapes the pipeline passes around.
 
-    corpus/*.md --metadata--> Document --chunker--> Chunk --embedder--> vectors
-                                  \\________ graph_extract ________/
-                                              Node / Edge  --> knowledge graph store
-
-Every stage exchanges only these types, so the stages can be built and tested
-independently. Change this file only by agreement: all stages depend on it.
+    folder/*.md --metadata--> Document --chunker--> Chunk --embedder--> vector
+                                                      \\_______ store _______/
+    question --retrieve--> Passage (a chunk plus the facts about its document)
 """
 
 from __future__ import annotations
@@ -13,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-# Front-matter keys every corpus file must carry (see brief.md, "Corpus").
+# Front-matter keys every document file must carry (see brief.md, "Corpus").
 REQUIRED_FRONT_MATTER = (
     "id",
     "source",
@@ -28,7 +25,7 @@ REQUIRED_FRONT_MATTER = (
 
 @dataclass(frozen=True)
 class Document:
-    """One corpus file: its front-matter plus the untouched body text."""
+    """One file: its front-matter plus the untouched body text."""
 
     id: str
     source: str  # normalised: "email" | "document" | "chat" | "minutes"
@@ -37,19 +34,18 @@ class Document:
     author: str
     author_role: str
     project: str
-    access: str  # access level required to read this doc, e.g. "all", "manager"
+    access: str  # who may read it: "all" or "manager" (see kb/access.py)
     title: str  # front-matter `title`, else first heading / subject, else id
     body: str  # everything after the front-matter block, byte-for-byte
-    path: str  # POSIX path relative to the corpus root
+    path: str  # POSIX path relative to the folder that was ingested
     extra: dict[str, Any] = field(default_factory=dict)  # other front-matter keys
 
 
 @dataclass(frozen=True)
 class Chunk:
-    """A contiguous span of a Document body.
+    """A contiguous span of a Document body: the unit that is searched.
 
-    Invariant: ``text == document.body[char_start:char_end]``. The UI relies on
-    it to highlight quotes in the source document.
+    Invariant: ``text == document.body[char_start:char_end]``.
     """
 
     chunk_id: str  # f"{doc_id}#{seq:03d}"
@@ -58,33 +54,17 @@ class Chunk:
     text: str
     char_start: int
     char_end: int
-    section: str  # heading path / subject / speaker context; "" when none
-    embed_text: str  # what the embedding model sees: context header + text (no model prefixes)
+    section: str  # heading path / subject / channel; "" when none
+    embed_text: str  # what gets indexed: a short context header + text
 
 
 @dataclass(frozen=True)
-class Node:
-    """A knowledge-graph node.
+class Passage:
+    """One search result: a chunk's text and where it came from."""
 
-    ``id`` is unique within one client's graph and prefixed by kind:
-    ``doc:<doc_id>``, ``chunk:<chunk_id>``, ``person:<key>``, ``project:<key>``,
-    ``decision:<doc_id>#NN``, ``action:<doc_id>#NN``.
-
-    Every node except Person and Project carries ``props["access"]``, the access
-    level of the document it came from; the store refuses to load one without it.
-    """
-
-    id: str
-    label: str  # "Document" | "Chunk" | "Person" | "Project" | "Decision" | "ActionItem"
-    props: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class Edge:
-    """A directed, typed knowledge-graph edge between two node ids."""
-
-    src: str
-    dst: str
-    type: str  # HAS_CHUNK, NEXT, AUTHORED, PART_OF, MENTIONS, SENT_TO, ATTENDED, POSTED_IN,
-    #            REFERENCES, DECIDED, HAS_ACTION, ASSIGNED_TO, IN_CHUNK (see kb/graph_extract.py)
-    props: dict[str, Any] = field(default_factory=dict)
+    chunk_id: str
+    doc_id: str
+    title: str
+    source: str  # "email" | "document" | "chat" | "minutes"
+    date: str
+    text: str

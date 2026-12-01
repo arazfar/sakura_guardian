@@ -1,6 +1,4 @@
-import json
 import logging
-from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -87,15 +85,10 @@ def test_fixture_extra_keys_are_kept():
     assert by_id["MIN-20261110-01"].extra == {}
 
 
-def test_documents_serialise_to_json():
-    for doc in load_corpus(CORPUS):
-        json.dumps(asdict(doc), ensure_ascii=False)
-
-
 # -- validation --------------------------------------------------------------
 
 
-def test_strict_load_reports_every_problem_file_at_once():
+def test_load_reports_every_problem_file_at_once():
     with pytest.raises(MetadataError) as excinfo:
         load_corpus(BAD_CORPUS)
     problems = excinfo.value.problems
@@ -119,17 +112,6 @@ def test_strict_load_reports_every_problem_file_at_once():
     message = str(excinfo.value)
     for path in by_path:
         assert path in message
-
-
-def test_non_strict_load_skips_bad_files_with_one_warning_each(caplog):
-    with caplog.at_level(logging.WARNING, logger="kb.metadata"):
-        docs = load_corpus(BAD_CORPUS, strict=False)
-    assert [doc.id for doc in docs] == ["DUP-001", "OK-001"]
-    assert next(doc for doc in docs if doc.id == "DUP-001").path == "nested/dup_a.md"
-    warned = "\n".join(record.getMessage() for record in caplog.records)
-    for name in ("bad_date.md", "bad_source.md", "missing_key.md", "no_front_matter.md", "nested/dup_b.md"):
-        assert name in warned
-    assert len(caplog.records) == 5
 
 
 def test_good_file_in_bad_corpus_is_normalised():
@@ -210,14 +192,13 @@ def test_body_is_not_stripped_or_rewritten(tmp_path):
     assert doc.body == body
 
 
-def test_extra_keys_keep_their_types_and_stay_json_serialisable(tmp_path):
+def test_extra_keys_keep_their_types(tmp_path):
     lines = [f"{k}: {v}" for k, v in FRONT_MATTER.items()]
     lines += ["title: 題名", "to: [山本 部長, 田中 美咲]", "revised: 2026-11-12", "pinned: true", "version: 3"]
     raw = ("---\n" + "\n".join(lines) + "\n---\n本文\n").encode("utf-8")
     doc = parse_document(write_doc(tmp_path, raw=raw), tmp_path)
     assert doc.title == "題名"
     assert doc.extra == {"to": ["山本 部長", "田中 美咲"], "revised": "2026-11-12", "pinned": True, "version": 3}
-    json.dumps(doc.extra)
 
 
 def test_title_falls_back_to_japanese_subject_line(tmp_path):
@@ -247,10 +228,9 @@ def test_malformed_files_raise_metadata_error_not_a_crash(tmp_path, raw):
     assert "doc.md" in str(excinfo.value)
 
 
-def test_missing_corpus_root_is_an_error_in_both_modes(tmp_path):
-    for strict in (True, False):
-        with pytest.raises(MetadataError):
-            load_corpus(tmp_path / "nope", strict=strict)
+def test_missing_corpus_root_is_an_error(tmp_path):
+    with pytest.raises(MetadataError):
+        load_corpus(tmp_path / "nope")
 
 
 def test_empty_corpus_is_an_empty_list(tmp_path):

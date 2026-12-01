@@ -1,125 +1,93 @@
-"""One graph per client: built only from that client's folder, never mixed."""
+"""kb.ingest: a folder of documents becomes one knowledge-base file."""
 
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from kb.embedder import HashEmbedder
-from kb.ingest import client_dirs, ingest
-from kb.store import GraphStore, client_db_path
+from kb.ingest import ingest
+from kb.metadata import MetadataError
+from kb.store import Store
 
-FIXTURES = Path(__file__).parent / "fixtures" / "corpus"
+REPO = Path(__file__).resolve().parents[1]
+FIXTURES = REPO / "tests" / "fixtures" / "corpus"
+MEMO = "MEM-20261120-01"  # access: manager
 
-OTHER_CLIENT_DOC = """---
-id: BETA-001
+NEW_DOC = """---
+id: NEW-001
 source: document
 doc_type: memo
 date: 2026-11-21
 author: 伊藤 花子
 author_role: 営業
-project: ベータ工業 ネットワーク更改
+project: 架空商事 GPUサーバ導入案件
 access: all
 ---
-# ベータ工業 打ち合わせメモ
+# 保守契約メモ
 
-ベータ工業の納期は2027年6月30日とする。ファイアウォールは2台構成で冗長化する。
+保守契約は平日9時から18時のオンサイト対応とする。
 """
 
 
 @pytest.fixture
-def clients(tmp_path):
-    """A file-server root with two client folders, both indexed."""
-    root, data = tmp_path / "clients", tmp_path / "data"
-    shutil.copytree(FIXTURES, root / "架空商事")
-    (root / "ベータ工業" / "documents").mkdir(parents=True)
-    (root / "ベータ工業" / "documents" / "BETA-001.md").write_text(OTHER_CLIENT_DOC, encoding="utf-8")
-    embedder = HashEmbedder()
-    for client_dir in client_dirs(root):
-        ingest(client_dir, data, embedder)
-    return root, data
+def folder(tmp_path) -> Path:
+    """A copy of the fixture documents that a test may add to."""
+    return Path(shutil.copytree(FIXTURES, tmp_path / "documents"))
 
 
-def _doc_ids(store: GraphStore, query: str) -> set[str]:
-    hits = store.keyword_search(query, "管理職", k=100)
-    return {store.get_node(node_id, "管理職").props["doc_id"] for node_id, _ in hits}
+def test_ingest_reads_every_document_under_the_folder_into_one_file(folder, tmp_path):
+    db = tmp_path / "data" / "kb.sqlite"  # the folder for the file is created
+    assert ingest(folder, db, HashEmbedder()) == (6, 21)
+    assert [path.name for path in db.parent.iterdir()] == ["kb.sqlite"]
+    with Store(db) as store:
+        assert store.keyword_search("単相200V", "営業", k=1) == ["SPC-20261105-01#005"]
 
 
-def test_each_client_gets_its_own_graph_file(clients):
-    _, data = clients
-    assert sorted(p.name for p in data.glob("*.sqlite")) == ["ベータ工業.sqlite", "架空商事.sqlite"]
-    with GraphStore.open_client(data, "架空商事") as kaku, GraphStore.open_client(data, "ベータ工業") as beta:
-        assert kaku.meta()["client"] == "架空商事" and beta.meta()["client"] == "ベータ工業"
-        assert kaku.stats()["nodes"]["Document"] == 6
-        assert beta.stats()["nodes"]["Document"] == 1
-
-
-def test_a_client_graph_never_returns_another_clients_data(clients):
-    _, data = clients
-    query = "納期 ファイアウォール 電源 値引き率"  # terms from both clients' documents
-    with GraphStore.open_client(data, "架空商事") as kaku, GraphStore.open_client(data, "ベータ工業") as beta:
-        assert "BETA-001" not in _doc_ids(kaku, query) and _doc_ids(kaku, query)
-        assert _doc_ids(beta, query) == {"BETA-001"}
-        assert kaku.document("BETA-001", "管理職") is None
-        assert beta.document("MIN-20261110-01", "管理職") is None
-        assert beta.get_node("person:佐藤_健", "管理職") is None  # people are per client too
-        assert [p["name"] for p in beta.people("管理職")] == ["伊藤 花子"]
-        hits = beta.vector_search("電源要件", "管理職", HashEmbedder(), k=100)
-        assert {node_id for node_id, _ in hits} == {"chunk:BETA-001#000"}
-
-
-def test_restricted_memo_is_invisible_to_non_managers_on_every_read_path(clients):
-    _, data = clients
-    memo = "MEM-20261120-01"
-    with GraphStore.open_client(data, "架空商事") as kaku:
-        assert memo in _doc_ids(kaku, "値引き率")  # 管理職 can find it
+def test_the_restricted_memo_is_invisible_to_non_managers_on_every_read_path(folder, tmp_path):
+    db = tmp_path / "kb.sqlite"
+    ingest(folder, db, HashEmbedder())
+    query = HashEmbedder().embed_query("値引き率は?")
+    with Store(db) as store:
+        assert store.keyword_search("値引き率は?", "管理職", k=100)[0] == f"{MEMO}#000"
+        assert store.vector_search(query, "管理職", k=100)[0] == f"{MEMO}#000"
         for role in ("営業", "技術"):
-            assert memo not in str(kaku.keyword_search("値引き率は?", role, k=100))
-            assert kaku.document(memo, role) is None
-            assert memo not in str(kaku.people(role))
-            reachable = [n for _, n in kaku.neighbors("person:鈴木_一郎", role)]
-            assert reachable and all(n.props.get("access") != "manager" for n in reachable)
-        assert memo in str(kaku.people("管理職"))
+            assert MEMO not in str(store.keyword_search("値引き率は?", role, k=100))
+            assert MEMO not in str(store.vector_search(query, role, k=100))
+            assert store.passage(f"{MEMO}#000", role) is None
 
 
-def test_reindexing_one_client_leaves_the_other_untouched(clients):
-    root, data = clients
-    before = (data / "架空商事.sqlite").read_bytes()
-    (root / "ベータ工業" / "documents" / "BETA-002.md").write_text(
-        OTHER_CLIENT_DOC.replace("BETA-001", "BETA-002"), encoding="utf-8"
-    )
-    (client_dir,) = client_dirs(root, "ベータ工業")
-    ingest(client_dir, data, HashEmbedder())
-    assert (data / "架空商事.sqlite").read_bytes() == before
-    with GraphStore.open_client(data, "ベータ工業") as beta:
-        assert beta.stats()["nodes"]["Document"] == 2
+def test_ingesting_again_picks_up_a_new_document(folder, tmp_path):
+    db = tmp_path / "kb.sqlite"
+    ingest(folder, db, HashEmbedder())
+    with Store(db) as store:
+        assert not any(i.startswith("NEW-001") for i in store.keyword_search("オンサイト", "営業", k=10))
+    (folder / "documents" / "NEW-001.md").write_text(NEW_DOC, encoding="utf-8")
+    assert ingest(folder, db, HashEmbedder()) == (7, 22)
+    with Store(db) as store:
+        assert store.keyword_search("オンサイト", "営業", k=10)[0] == "NEW-001#000"
 
 
-def test_open_client_refuses_a_file_built_for_another_client(clients):
-    _, data = clients
-    shutil.copy(data / "架空商事.sqlite", data / "ガンマ.sqlite")
-    with pytest.raises(ValueError, match="built for client '架空商事'"):
-        GraphStore.open_client(data, "ガンマ")
-    with pytest.raises(FileNotFoundError):
-        GraphStore.open_client(data, "未登録")
-
-
-@pytest.mark.parametrize("name", ["", ".", "..", "../架空商事", "a/b", "/etc/passwd", "架空商事/../ベータ工業"])
-def test_client_names_that_could_escape_the_folder_are_rejected(clients, name):
-    root, data = clients
-    with pytest.raises(ValueError, match="invalid client name"):
-        client_db_path(data, name)
-    with pytest.raises(ValueError, match="invalid client name"):
-        GraphStore.open_client(data, name)
-    with pytest.raises(ValueError, match="invalid client name"):
-        client_dirs(root, name)
-
-
-def test_unknown_or_empty_client_folder_fails_loudly(clients, tmp_path):
-    root, data = clients
-    with pytest.raises(ValueError, match="no folder for client"):
-        client_dirs(root, "未登録")
-    (root / "空").mkdir()
+def test_a_bad_or_empty_folder_fails_loudly_and_leaves_the_old_file_alone(folder, tmp_path):
+    db = tmp_path / "kb.sqlite"
+    ingest(folder, db, HashEmbedder())
+    before = db.read_bytes()
+    (tmp_path / "empty").mkdir()
     with pytest.raises(ValueError, match="no documents"):
-        ingest(root / "空", data, HashEmbedder())
-    assert not (data / "空.sqlite").exists()
+        ingest(tmp_path / "empty", db, HashEmbedder())
+    (folder / "broken.md").write_text("no front-matter here\n", encoding="utf-8")
+    with pytest.raises(MetadataError, match="broken.md"):
+        ingest(folder, db, HashEmbedder())
+    assert db.read_bytes() == before
+
+
+def test_the_command_line_builds_the_file_and_reports_what_it_did(tmp_path, monkeypatch):
+    db = tmp_path / "kb.sqlite"
+    monkeypatch.setenv("EMBED_BACKEND", "hash")
+    command = [sys.executable, "-m", "kb.ingest", str(FIXTURES), "--db", str(db)]
+    done = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
+    assert done.returncode == 0 and done.stdout.startswith(f"6 documents, 21 passages -> {db}")
+    failed = subprocess.run([*command[:3], str(tmp_path / "missing"), "--db", str(db)], cwd=REPO, capture_output=True, text=True)
+    assert failed.returncode == 1 and "ingest failed" in failed.stderr and "Traceback" not in failed.stderr

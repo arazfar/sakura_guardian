@@ -1,64 +1,45 @@
-"""Hybrid retrieval: vector and keyword search fused by reciprocal rank (brief.md, "Layer 1").
+"""Hybrid search: by meaning (vectors) and by words (keywords), fused by reciprocal rank.
 
-Both searches filter by role in SQL before they rank (see ``kb.store``), so a
-chunk the role may not read is never a candidate here.
+Neither search alone is enough. Vectors find a passage that says the same thing
+in other words, or in another language; keywords find the exact term, number or
+name. Both filter by role in SQL before they rank (see ``kb.store``).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Any
 
 from kb.embedder import Embedder
-from kb.store import GraphStore
+from kb.models import Passage
+from kb.store import Store
 
-TOP_K = 8  # how many chunks the LLM is given (brief.md, "Retrieval")
+TOP_K = 8  # how many passages a question gets (brief.md, "Retrieval")
 CANDIDATES = 30  # how deep each search is read before the two are fused
 RRF_K = 60  # the usual reciprocal-rank-fusion constant; damps the gap between top ranks
 
 
-@dataclass(frozen=True)
-class Hit:
-    node_id: str
-    score: float  # fused score; comparable only within one result list
-    vector_rank: int | None  # 1-based rank in each search, None if that search did not return it
-    keyword_rank: int | None
-    chunk: dict[str, Any]  # the Chunk node's props: text, offsets and its document's metadata
+def fuse(rankings: Sequence[Sequence[str]]) -> list[str]:
+    """Reciprocal rank fusion: one ranking out of several, best first, ties in id order.
 
-
-def fuse(rankings: Sequence[Sequence[str]], *, rrf_k: int = RRF_K) -> list[tuple[str, float]]:
-    """Reciprocal rank fusion. Returns ``(id, score)``, best first, ties in id order.
-
-    An id scores ``1 / (rrf_k + rank)`` in each ranking that holds it.
+    An id scores ``1 / (RRF_K + rank)`` in each ranking that holds it, so an id
+    both searches rank well beats an id only one of them found.
     """
     scores: dict[str, float] = defaultdict(float)
     for ranking in rankings:
-        for rank, node_id in enumerate(ranking, 1):
-            scores[node_id] += 1.0 / (rrf_k + rank)
-    return sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+        for rank, chunk_id in enumerate(ranking, 1):
+            scores[chunk_id] += 1.0 / (RRF_K + rank)
+    return sorted(scores, key=lambda chunk_id: (-scores[chunk_id], chunk_id))
 
 
-def hybrid_search(
-    store: GraphStore,
-    query: str,
-    role: str,
-    embedder: Embedder,
-    *,
-    k: int = TOP_K,
-    candidates: int = CANDIDATES,
-) -> list[Hit]:
-    """The ``k`` chunks that best answer ``query`` among those ``role`` may read.
+def hybrid_search(store: Store, query: str, role: str, embedder: Embedder, *, k: int = TOP_K) -> list[Passage]:
+    """The ``k`` passages that best answer ``query`` among those ``role`` may read.
 
-    Raises ``ValueError`` if ``embedder`` is not the one the graph was built with.
+    Raises ``ValueError`` if ``embedder`` is not the one the knowledge base was built with.
     """
-    depth = max(k, candidates)
-    vector = {node_id: rank for rank, (node_id, _) in enumerate(store.vector_search(query, role, embedder, k=depth), 1)}
-    keyword = {node_id: rank for rank, (node_id, _) in enumerate(store.keyword_search(query, role, k=depth), 1)}
-    hits: list[Hit] = []
-    for node_id, score in fuse([list(vector), list(keyword)])[:k]:
-        node = store.get_node(node_id, role)
-        if node is not None:  # always true: both searches already applied the role filter
-            hits.append(Hit(node_id, score, vector.get(node_id), keyword.get(node_id), node.props))
-    return hits
+    store.check_embedder(embedder.name)
+    depth = max(k, CANDIDATES)
+    by_meaning = store.vector_search(embedder.embed_query(query), role, depth)
+    by_words = store.keyword_search(query, role, depth)
+    passages = [store.passage(chunk_id, role) for chunk_id in fuse([by_meaning, by_words])[:k]]
+    return [passage for passage in passages if passage is not None]  # none are: both searches filtered by role

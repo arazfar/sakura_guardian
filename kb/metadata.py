@@ -1,4 +1,4 @@
-"""Parse and validate corpus files: YAML front-matter + untouched markdown body."""
+"""Read document files: YAML front-matter (validated) + the untouched Markdown body."""
 
 from __future__ import annotations
 
@@ -103,17 +103,6 @@ def _normalize_source(value: str) -> str | None:
     return _SOURCE_ALIASES.get(unicodedata.normalize("NFKC", value).strip().lower())
 
 
-def _json_safe(value: Any) -> Any:
-    """Explicitly tagged YAML dates become ISO strings so ``extra`` can be serialised as JSON."""
-    if isinstance(value, (_dt.date, _dt.datetime)):
-        return value.isoformat()
-    if isinstance(value, dict):
-        return {str(key): _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    return value
-
-
 def _derive_title(front_matter_title: Any, body: str, doc_id: str) -> str:
     if front_matter_title is not None and str(front_matter_title).strip():
         return str(front_matter_title).strip()
@@ -198,7 +187,7 @@ def parse_document(path: Path, corpus_root: Path) -> Document:
         raise MetadataError([(rel, reason) for reason in reasons])
 
     extra = {
-        str(key): _json_safe(value)
+        str(key): value
         for key, value in typed.items()
         if str(key) not in REQUIRED_FRONT_MATTER and str(key) != "title"
     }
@@ -211,12 +200,10 @@ def parse_document(path: Path, corpus_root: Path) -> Document:
     )
 
 
-def load_corpus(corpus_root: Path, *, strict: bool = True) -> list[Document]:
+def load_corpus(corpus_root: Path) -> list[Document]:
     """Load every ``*.md`` under ``corpus_root`` (recursively), sorted by id.
 
-    Ids must be unique. ``strict=True`` raises one ``MetadataError`` listing every
-    problem file; ``strict=False`` logs a warning per bad file and skips it (for
-    a duplicated id, the first file in path order is kept).
+    Ids must be unique. Raises one ``MetadataError`` listing every problem file.
     """
     corpus_root = Path(corpus_root)
     if not corpus_root.is_dir():
@@ -238,10 +225,8 @@ def load_corpus(corpus_root: Path, *, strict: bool = True) -> list[Document]:
             continue
         by_id[doc.id] = doc
 
-    if problems and strict:
+    if problems:
         raise MetadataError(problems)
-    for rel, reason in problems:
-        logger.warning("skipping %s: %s", rel, reason)
 
     docs = sorted(by_id.values(), key=lambda doc: doc.id)
     for doc in docs:

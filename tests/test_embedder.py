@@ -1,60 +1,39 @@
 """Embedder tests.
 
-Contract tests run on the ``hash`` backend and a stub HTTP server, with no
-model download:
+The contract is tested on the hash embedder, with no model:
 
-    uv run --no-sync pytest tests/test_embedder.py -q -m "not model"
+    uv run pytest tests/test_embedder.py -m "not model"
 
-Tests marked ``model`` load the real default model (downloaded on first use):
+Tests marked ``model`` load the real model (downloaded on first use):
 
-    uv run --no-sync pytest tests/test_embedder.py -q -m model
+    uv run pytest tests/test_embedder.py -m model
 """
 
 from __future__ import annotations
 
-import json
 import os
 import socket
 import subprocess
 import sys
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from kb import embedder as emb
-from kb.embedder import ApiEmbedder, Embedder, EmbedderError, HashEmbedder, get_embedder
+from kb.embedder import Embedder, HashEmbedder, OnnxEmbedder, get_embedder
 
 REPO = Path(__file__).resolve().parents[1]
 CORPUS = REPO / "tests" / "fixtures" / "corpus"
-ENV_KEYS = (
-    "EMBED_BACKEND",
-    "EMBED_MODEL",
-    "EMBED_BASE_URL",
-    "EMBED_API_KEY",
-    "EMBED_QUERY_PREFIX",
-    "EMBED_PASSAGE_PREFIX",
-    "EMBED_THREADS",
-)
 
 DISCOUNT = "標準価格からの値引き率は最大12%まで承認する。"
 DELIVERY = "納期は2027年2月15日とすることで合意した。"
 MAINTENANCE = "社内ポータルの検証環境をメンテナンスのため停止します。"
 
 
-@pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
-    for key in ENV_KEYS:
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(emb, "_CACHE", {})
-
-
 @pytest.fixture
-def hash_embedder(monkeypatch) -> Embedder:
-    monkeypatch.setenv("EMBED_BACKEND", "hash")
-    return get_embedder()
+def hash_embedder() -> Embedder:
+    return HashEmbedder()
 
 
 def fixture_passages() -> list[tuple[str, str]]:
@@ -76,11 +55,9 @@ def assert_unit_rows(matrix: np.ndarray) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_hash_backend_satisfies_protocol(hash_embedder):
-    assert isinstance(hash_embedder, Embedder)
-    assert isinstance(hash_embedder, HashEmbedder)
-    assert hash_embedder.name.startswith("hash:")
-    assert hash_embedder.dim > 0
+def test_the_name_says_which_embedder_and_which_size(hash_embedder):
+    assert hash_embedder.name == "hash:char-ngram-v1:1024" and hash_embedder.dim == 1024
+    assert HashEmbedder(dim=512).name != hash_embedder.name  # other vectors, other name
 
 
 def test_passages_shape_dtype_and_normalisation(hash_embedder):
@@ -103,11 +80,6 @@ def test_empty_input_gives_zero_rows(hash_embedder):
 
 def test_blank_text_is_still_a_unit_vector(hash_embedder):
     assert_unit_rows(hash_embedder.embed_passages(["", "   ", "あ"]))
-
-
-def test_a_bare_string_is_rejected(hash_embedder):
-    with pytest.raises(TypeError):
-        hash_embedder.embed_passages(DISCOUNT)
 
 
 def test_deterministic_and_independent_of_batch(hash_embedder):
@@ -147,138 +119,29 @@ def test_hash_finds_fixture_passage_for_a_japanese_query(hash_embedder):
 
 
 # --------------------------------------------------------------------------
-# selection and failure modes
+# choosing the embedder
 # --------------------------------------------------------------------------
 
 
-def test_same_config_returns_the_same_instance(monkeypatch):
+def test_the_environment_can_choose_the_hash_embedder(monkeypatch):
     monkeypatch.setenv("EMBED_BACKEND", "hash")
-    assert get_embedder() is get_embedder()
+    assert isinstance(get_embedder(), HashEmbedder)
 
 
-def test_unknown_backend_fails_loudly(monkeypatch):
+def test_an_unknown_backend_fails_loudly(monkeypatch):
     monkeypatch.setenv("EMBED_BACKEND", "magic")
-    with pytest.raises(EmbedderError, match="magic"):
+    with pytest.raises(ValueError, match="magic"):
         get_embedder()
 
 
-def test_api_backend_requires_base_url_and_model(monkeypatch):
-    monkeypatch.setenv("EMBED_BACKEND", "api")
-    with pytest.raises(EmbedderError, match="EMBED_BASE_URL"):
-        get_embedder()
-    monkeypatch.setenv("EMBED_BASE_URL", "http://127.0.0.1:9/v1")
-    with pytest.raises(EmbedderError, match="EMBED_MODEL"):
-        get_embedder()
-
-
-def test_local_backend_does_not_fall_back_when_the_model_is_unavailable(monkeypatch):
-    huggingface_hub = pytest.importorskip("huggingface_hub")
-
+def test_the_default_does_not_fall_back_to_hash_when_the_model_is_unavailable(monkeypatch):
     def unavailable(*args, **kwargs):
         raise OSError("no network")
 
-    monkeypatch.setattr(huggingface_hub, "hf_hub_download", unavailable)
-    monkeypatch.setenv("EMBED_BACKEND", "local")
-    with pytest.raises(EmbedderError, match="bekko-embedding-v1-a8m"):
+    monkeypatch.setattr(emb, "hf_hub_download", unavailable)
+    monkeypatch.delenv("EMBED_BACKEND", raising=False)
+    with pytest.raises(OSError, match="no network"):
         get_embedder()
-
-
-def test_import_does_not_load_heavy_libraries():
-    code = (
-        "import sys, kb.embedder;"
-        "heavy = [m for m in ('onnxruntime', 'tokenizers', 'huggingface_hub', 'torch') if m in sys.modules];"
-        "sys.exit(1 if heavy else 0)"
-    )
-    env = {**os.environ, "PYTHONPATH": str(REPO)}
-    assert subprocess.run([sys.executable, "-c", code], env=env).returncode == 0
-
-
-# --------------------------------------------------------------------------
-# api backend against a stub OpenAI-compatible server
-# --------------------------------------------------------------------------
-
-
-class _StubHandler(BaseHTTPRequestHandler):
-    requests: list[dict] = []
-
-    def do_POST(self):  # noqa: N802 (http.server API)
-        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        type(self).requests.append(
-            {"path": self.path, "auth": self.headers.get("Authorization"), "payload": payload}
-        )
-        if payload["model"] == "missing-model":
-            body, status = json.dumps({"error": {"message": "model not found"}}), 404
-        else:
-            # Unnormalised vectors that encode the text length, returned in
-            # reverse order to check that rows are re-ordered by `index`.
-            data = [
-                {"index": i, "embedding": [float(len(text)), 1.0, 0.0, 0.0]}
-                for i, text in enumerate(payload["input"])
-            ]
-            body, status = json.dumps({"data": data[::-1]}), 200
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(body.encode("utf-8"))
-
-    def log_message(self, *args):
-        pass
-
-
-@pytest.fixture
-def stub_api():
-    _StubHandler.requests = []
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{server.server_address[1]}"
-    server.shutdown()
-    server.server_close()
-
-
-def test_api_backend_contract(monkeypatch, stub_api):
-    monkeypatch.setenv("EMBED_BACKEND", "api")
-    monkeypatch.setenv("EMBED_BASE_URL", stub_api + "/v1")
-    monkeypatch.setenv("EMBED_API_KEY", "secret")
-    monkeypatch.setenv("EMBED_MODEL", "some-embedding-model")
-    monkeypatch.setenv("EMBED_QUERY_PREFIX", "query: ")
-    embedder = get_embedder()
-    assert isinstance(embedder, ApiEmbedder)
-    assert embedder.name.startswith("api:some-embedding-model")
-    assert embedder.dim == 4
-
-    embedder.batch_size = 2
-    texts = ["a", "bbb", "ccccc", "ddddddd", "eeeeeeeee"]
-    matrix = embedder.embed_passages(texts)
-    assert matrix.shape == (5, 4)
-    assert_unit_rows(matrix)
-    expected = np.array([[len(t), 1.0, 0.0, 0.0] for t in texts], dtype=np.float32)
-    expected /= np.linalg.norm(expected, axis=1, keepdims=True)
-    np.testing.assert_allclose(matrix, expected, atol=1e-6)  # order survived the shuffle
-    assert embedder.embed_passages([]).shape == (0, 4)
-
-    query = embedder.embed_query("q")
-    assert query.shape == (4,)
-    assert_unit_rows(query)
-
-    calls = _StubHandler.requests
-    assert {c["path"] for c in calls} == {"/v1/embeddings"}
-    assert {c["auth"] for c in calls} == {"Bearer secret"}
-    assert [len(c["payload"]["input"]) for c in calls] == [1, 2, 2, 1, 1]  # probe, 3 batches, query
-    assert calls[-1]["payload"]["input"] == ["query: q"]
-    assert calls[1]["payload"]["input"] == ["a", "bbb"]  # no passage prefix configured
-
-
-def test_api_backend_accepts_a_base_url_without_v1(stub_api):
-    assert ApiEmbedder("m", stub_api).url.endswith("/v1/embeddings")
-    assert ApiEmbedder("m", stub_api + "/v1/").url.endswith("/v1/embeddings")
-
-
-def test_api_errors_are_loud(stub_api):
-    with pytest.raises(EmbedderError, match="404"):
-        ApiEmbedder("missing-model", stub_api + "/v1")
-    with pytest.raises(EmbedderError, match="failed"):
-        ApiEmbedder("m", "http://127.0.0.1:9/v1", timeout=2)
 
 
 # --------------------------------------------------------------------------
@@ -288,11 +151,7 @@ def test_api_errors_are_loud(stub_api):
 
 @pytest.fixture(scope="module")
 def model_embedder():
-    saved = {k: os.environ.pop(k) for k in ENV_KEYS if k in os.environ}
-    try:
-        return get_embedder()  # defaults: local backend, DEFAULT_MODEL
-    finally:
-        os.environ.update(saved)
+    return OnnxEmbedder()
 
 
 @pytest.fixture(scope="module")
@@ -309,8 +168,8 @@ def top_passage(embedder, index, question: str) -> tuple[str, str]:
 @pytest.mark.model
 def test_model_contract(model_embedder, model_index):
     passages, matrix = model_index
-    assert model_embedder.name.startswith(f"local:{emb.DEFAULT_MODEL}@")
-    assert model_embedder.dim == emb.MODEL_SPECS[emb.DEFAULT_MODEL].dim
+    assert model_embedder.name == "local:hotchpotch/bekko-embedding-v1-a8m@c721113d"
+    assert model_embedder.dim == 384
     assert matrix.shape == (len(passages), model_embedder.dim)
     assert_unit_rows(matrix)
     query = model_embedder.embed_query("納期は？")
@@ -360,11 +219,11 @@ def test_model_output_does_not_depend_on_batch_padding(model_embedder, model_ind
 
 
 @pytest.mark.model
-def test_model_truncates_oversized_text_with_a_warning(model_embedder, caplog):
-    with caplog.at_level("WARNING", logger="kb.embedder"):
-        vector = model_embedder.embed_passages(["電源要件 " * 3000])[0]
-    assert_unit_rows(vector)
-    assert "truncated" in caplog.text
+def test_model_truncates_oversized_text_instead_of_failing(model_embedder):
+    oversized = model_embedder.embed_passages(["電源要件 " * 3000])[0]
+    assert_unit_rows(oversized)
+    # Only the first MAX_TOKENS tokens are read, so text beyond them changes nothing.
+    np.testing.assert_allclose(oversized, model_embedder.embed_passages(["電源要件 " * 6000])[0], atol=1e-5)
 
 
 @pytest.mark.model
@@ -374,5 +233,5 @@ def test_cached_model_loads_and_embeds_without_network(model_embedder, monkeypat
 
     monkeypatch.setattr(socket.socket, "connect", no_network)
     monkeypatch.setattr(socket, "create_connection", no_network)
-    fresh = emb.OnnxEmbedder(emb.MODEL_SPECS[emb.DEFAULT_MODEL])
+    fresh = OnnxEmbedder()
     np.testing.assert_allclose(fresh.embed_query("納期は？"), model_embedder.embed_query("納期は？"), atol=1e-5)
