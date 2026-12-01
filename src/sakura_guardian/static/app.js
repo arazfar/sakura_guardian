@@ -1,0 +1,476 @@
+const TOKEN_KEY = "sakura-guardian.access-token";
+const $ = (id) => document.getElementById(id);
+
+const views = {
+  boot: $("boot-view"),
+  access: $("access-view"),
+  workspace: $("workspace-view"),
+};
+const accessForm = $("access-form");
+const accessToken = $("access-token");
+const accessError = $("access-error");
+const accessSubmit = $("access-submit");
+const accessSubmitLabel = $("access-submit-label");
+const searchForm = $("search-form");
+const searchInput = $("search-input");
+const searchSubmit = $("search-submit");
+const searchSubmitLabel = $("search-submit-label");
+const searchError = $("search-error");
+const resultsContent = $("results-content");
+const resultsQuery = $("results-query");
+const resultCount = $("result-count");
+const detailContent = $("detail-content");
+const detailPanel = document.querySelector(".detail-panel");
+const backButton = $("back-button");
+const announcer = $("announcer");
+
+const state = {
+  token: null,
+  selectedId: null,
+  history: [],
+  searchSequence: 0,
+  nodeSequence: 0,
+  searchController: null,
+  nodeController: null,
+};
+
+const ICONS = {
+  search: '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>',
+  project: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"></path></svg>',
+  person: '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"></circle><path d="M5.5 20a6.5 6.5 0 0 1 13 0"></path></svg>',
+  file: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v5h4M9 12h6M9 16h5"></path></svg>',
+  arrowRight: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>',
+  arrowLeft: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m6 6-6-6 6-6"></path></svg>',
+  connections: '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="m8.5 10.5 7-3M8.5 13.5l7 3"></path></svg>',
+};
+
+class ApiError extends Error {
+  constructor(status) {
+    super(`Request failed with status ${status}`);
+    this.status = status;
+  }
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function icon(name) {
+  // ICONS is fixed local markup. All API-provided values use textContent.
+  const template = document.createElement("template");
+  template.innerHTML = ICONS[name];
+  return template.content.firstElementChild.cloneNode(true);
+}
+
+function entityIcon(type) {
+  const tone = type === "Person" ? "person" : "project";
+  const node = element("span", `entity-icon ${tone}`);
+  node.setAttribute("aria-hidden", "true");
+  node.append(icon(type === "Person" ? "person" : "project"));
+  return node;
+}
+
+function announce(message) {
+  announcer.textContent = message;
+}
+
+function savedToken() {
+  try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; }
+}
+
+function saveToken(token) {
+  try { sessionStorage.setItem(TOKEN_KEY, token); } catch { /* Memory-only access still works. */ }
+}
+
+function forgetToken() {
+  try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* No-op when storage is unavailable. */ }
+}
+
+async function api(path, { token = state.token, signal } = {}) {
+  let response;
+  try {
+    response = await fetch(path, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${token || ""}` },
+      cache: "no-store",
+      signal,
+    });
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw new ApiError(0);
+  }
+  if (response.status === 204) return null;
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new ApiError(response.status);
+  if (data === null) throw new ApiError(0);
+  return data;
+}
+
+function errorMessage(error) {
+  if (error.status === 0) return "The local service could not be reached. Check that Uvicorn is running, then try again.";
+  if (error.status === 503) return "Your graph is temporarily unavailable. Please try again.";
+  return "Something went wrong. Please try again.";
+}
+
+function cancelGraphRequests() {
+  state.searchController?.abort();
+  state.nodeController?.abort();
+  state.searchSequence += 1;
+  state.nodeSequence += 1;
+}
+
+function setView(name) {
+  Object.entries(views).forEach(([key, view]) => { view.hidden = key !== name; });
+  $("lock-button").hidden = name !== "workspace";
+}
+
+function emptyState(title, description, iconName = "search") {
+  const wrapper = element("div", "empty-state");
+  const symbol = element("span", "empty-icon");
+  symbol.append(icon(iconName));
+  wrapper.append(symbol, element("h3", "", title), element("p", "", description));
+  return wrapper;
+}
+
+function loadingState(message) {
+  const wrapper = element("div", "empty-state");
+  const spinner = element("span", "spinner");
+  spinner.setAttribute("aria-hidden", "true");
+  wrapper.append(spinner, element("h3", "", message));
+  return wrapper;
+}
+
+function resetExplorer() {
+  setSearchBusy(false);
+  state.selectedId = null;
+  state.history = [];
+  searchInput.value = "";
+  searchError.hidden = true;
+  resultCount.hidden = true;
+  resultsQuery.hidden = true;
+  resultsContent.replaceChildren(emptyState("Start with a search", "Matching projects and people will appear here."));
+  detailContent.replaceChildren(emptyState("Every connection has a source", "Select a result to follow its relationships and inspect supporting files.", "connections"));
+  backButton.hidden = true;
+}
+
+function clearAccessTokenField() {
+  accessToken.value = "";
+  accessToken.type = "password";
+  $("toggle-token").textContent = "Show";
+  $("toggle-token").setAttribute("aria-pressed", "false");
+}
+
+function displayWorkspace() {
+  clearAccessTokenField();
+  setView("workspace");
+  searchInput.focus({ preventScroll: true });
+}
+
+function displayAccess(message = "") {
+  cancelGraphRequests();
+  resetExplorer();
+  state.token = null;
+  forgetToken();
+  clearAccessTokenField();
+  accessError.textContent = message;
+  accessError.hidden = !message;
+  setView("access");
+  accessSubmit.disabled = false;
+  accessSubmitLabel.textContent = "Continue to your workspace";
+  accessToken.focus({ preventScroll: true });
+}
+
+function handleUnauthorized(error) {
+  if (error.status !== 401) return false;
+  displayAccess("That access token is invalid or expired. Enter your token to continue.");
+  return true;
+}
+
+async function restoreAccess() {
+  const token = savedToken();
+  if (!token) {
+    displayAccess();
+    return;
+  }
+  state.token = token;
+  try {
+    await api("/auth/check");
+    resetExplorer();
+    displayWorkspace();
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    const message = error.status === 401
+      ? "Your saved access token is no longer valid. Enter your token to continue."
+      : errorMessage(error);
+    displayAccess(message);
+  }
+}
+
+async function connect(event) {
+  event.preventDefault();
+  const token = accessToken.value.trim();
+  accessError.hidden = true;
+  if (!token) {
+    accessError.textContent = "Enter your access token to continue.";
+    accessError.hidden = false;
+    accessToken.focus();
+    return;
+  }
+
+  accessSubmit.disabled = true;
+  accessSubmitLabel.textContent = "Checking access…";
+  try {
+    await api("/auth/check", { token });
+    state.token = token;
+    saveToken(token);
+    resetExplorer();
+    displayWorkspace();
+    announce("Workspace opened. Search projects and people.");
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    accessError.textContent = error.status === 401
+      ? "That access token is invalid. Check the token and try again."
+      : errorMessage(error);
+    accessError.hidden = false;
+    accessToken.focus();
+  } finally {
+    accessSubmit.disabled = false;
+    accessSubmitLabel.textContent = "Continue to your workspace";
+  }
+}
+
+function setSearchBusy(busy) {
+  searchSubmit.disabled = busy;
+  searchSubmitLabel.textContent = busy ? "Searching…" : "Search";
+  searchForm.setAttribute("aria-busy", String(busy));
+}
+
+function updateResultSelection() {
+  resultsContent.querySelectorAll("[data-result-id]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.resultId === state.selectedId));
+  });
+}
+
+function renderResults(results, query) {
+  resultsContent.replaceChildren();
+  resultsQuery.textContent = `Results for “${query}”`;
+  resultsQuery.hidden = false;
+  resultCount.textContent = String(results.length);
+  resultCount.hidden = false;
+
+  if (!results.length) {
+    resultsContent.append(emptyState("No matches found", "Try a different project name, person, or source ID."));
+    return;
+  }
+
+  const list = element("ul", "result-list");
+  results.forEach((node) => {
+    const item = element("li");
+    const button = element("button", "result-button");
+    button.type = "button";
+    button.dataset.resultId = node.id;
+    button.setAttribute("aria-pressed", "false");
+    const copy = element("span", "result-copy");
+    copy.append(element("span", "result-name", node.name), element("span", "result-meta", `${node.type} · ${node.id}`));
+    button.append(entityIcon(node.type), copy);
+    button.addEventListener("click", () => openNode(node.id, { resetHistory: true, focusAfter: true, scroll: true }));
+    item.append(button);
+    list.append(item);
+  });
+  resultsContent.append(list);
+}
+
+function renderDetailError(message, nodeId) {
+  const wrapper = emptyState("Couldn’t load connections", message, "connections");
+  const retry = element("button", "button", "Try again");
+  retry.type = "button";
+  retry.addEventListener("click", () => openNode(nodeId, { focusAfter: true }));
+  wrapper.append(retry);
+  detailContent.replaceChildren(wrapper);
+}
+
+function relationshipCard(relationship) {
+  const card = element("li", "relationship-card");
+  const main = element("div", "relationship-main");
+  const direction = element("span", "direction-icon");
+  direction.title = relationship.direction === "outgoing" ? "Outgoing relationship" : "Incoming relationship";
+  direction.append(icon(relationship.direction === "outgoing" ? "arrowRight" : "arrowLeft"));
+
+  const copy = element("div");
+  const label = relationship.relationship === "OWNED_BY"
+    ? (relationship.direction === "incoming" ? "Owner of" : "Owned by")
+    : relationship.relationship.toLowerCase().replaceAll("_", " ");
+  copy.append(element("span", "relationship-label", label));
+
+  const neighbor = relationship.node;
+  const button = element("button", "neighbor-button");
+  button.type = "button";
+  button.setAttribute("aria-label", `Open ${neighbor.name}, ${neighbor.type}`);
+  button.append(icon(neighbor.type === "Person" ? "person" : "project"), element("span", "neighbor-name", neighbor.name));
+  button.addEventListener("click", () => {
+    if (state.selectedId && state.selectedId !== neighbor.id) state.history.push(state.selectedId);
+    openNode(neighbor.id, { focusAfter: true, scroll: true });
+  });
+  copy.append(button, element("span", "neighbor-type", `${neighbor.type} · ${neighbor.id}`));
+  main.append(direction, copy);
+
+  const sourceBlock = element("div", "source-block");
+  sourceBlock.append(element("span", "source-label", relationship.sources.length ? "Supporting files" : "Source files"));
+  const sources = element("div", "source-list");
+  if (relationship.sources.length) {
+    relationship.sources.forEach((filename) => {
+      const source = element("span", "source-file");
+      source.append(icon("file"), document.createTextNode(filename));
+      sources.append(source);
+    });
+  } else {
+    sources.append(element("span", "muted", "No source files recorded"));
+  }
+  sourceBlock.append(sources);
+  card.append(main, sourceBlock);
+  return card;
+}
+
+function relationshipGroup(direction, relationships) {
+  const section = element("section", "relationship-group");
+  const title = direction === "outgoing" ? "Outgoing" : "Incoming";
+  const heading = element("div", "relationship-group-heading");
+  heading.append(
+    element("h4", "", title),
+    element("span", "", `${relationships.length} ${relationships.length === 1 ? "relationship" : "relationships"}`),
+  );
+  const list = element("ul", "relationship-list");
+  relationships.forEach((relationship) => list.append(relationshipCard(relationship)));
+  section.append(heading, list);
+  return section;
+}
+
+function renderNode(data) {
+  const fragment = document.createDocumentFragment();
+  const selected = element("div", "selected-entity");
+  selected.append(entityIcon(data.node.type));
+  const copy = element("div", "selected-copy");
+  copy.append(element("div", "selected-type", data.node.type));
+  const heading = element("h3", "", data.node.name);
+  heading.id = "selected-node-heading";
+  heading.tabIndex = -1;
+  copy.append(heading, element("span", "node-id", data.node.id));
+  selected.append(copy);
+  fragment.append(selected);
+
+  if (!data.neighbors.length) {
+    fragment.append(emptyState("No immediate connections", "This node has no incoming or outgoing relationships in the current graph.", "connections"));
+  } else {
+    ["outgoing", "incoming"].forEach((direction) => {
+      const relationships = data.neighbors.filter((relationship) => relationship.direction === direction);
+      if (relationships.length) fragment.append(relationshipGroup(direction, relationships));
+    });
+  }
+  detailContent.replaceChildren(fragment);
+  backButton.hidden = !state.history.length;
+  return heading;
+}
+
+async function openNode(nodeId, { resetHistory = false, focusAfter = false, scroll = false } = {}) {
+  state.nodeController?.abort();
+  const controller = new AbortController();
+  state.nodeController = controller;
+  const sequence = ++state.nodeSequence;
+  if (resetHistory) state.history = [];
+  state.selectedId = nodeId;
+  updateResultSelection();
+  backButton.hidden = !state.history.length;
+  detailContent.replaceChildren(loadingState("Loading connections…"));
+
+  try {
+    const data = await api(`/nodes/${encodeURIComponent(nodeId)}/neighbors`, { signal: controller.signal });
+    if (sequence !== state.nodeSequence) return;
+    if (!data?.node || !Array.isArray(data.neighbors)) throw new ApiError(0);
+    const heading = renderNode(data);
+    announce(`${data.node.name}. ${data.neighbors.length} immediate ${data.neighbors.length === 1 ? "relationship" : "relationships"}.`);
+    if (focusAfter) heading.focus({ preventScroll: true });
+    if (scroll && window.matchMedia("(max-width: 800px)").matches) {
+      detailPanel.scrollIntoView({ behavior: "auto", block: "start" });
+    }
+  } catch (error) {
+    if (error.name === "AbortError" || sequence !== state.nodeSequence) return;
+    if (handleUnauthorized(error)) return;
+    if (error.status === 404) {
+      renderDetailError("This node is not present in the current graph. Run a new search to refresh your results.", nodeId);
+    } else if (error.status === 409) {
+      renderDetailError("This source ID is shared by multiple node types. Ask your workspace operator to disambiguate it.", nodeId);
+    } else {
+      renderDetailError(errorMessage(error), nodeId);
+    }
+  }
+}
+
+async function search(event) {
+  event.preventDefault();
+  const query = searchInput.value.trim();
+  searchError.hidden = true;
+  if (!query) {
+    searchError.textContent = "Enter a project name, person, or source ID.";
+    searchError.hidden = false;
+    searchInput.focus();
+    return;
+  }
+
+  state.searchController?.abort();
+  state.nodeController?.abort();
+  const controller = new AbortController();
+  state.searchController = controller;
+  const sequence = ++state.searchSequence;
+  state.nodeSequence += 1;
+  state.selectedId = null;
+  state.history = [];
+  backButton.hidden = true;
+  resultCount.hidden = true;
+  resultsQuery.hidden = true;
+  resultsContent.replaceChildren(loadingState("Searching your graph…"));
+  detailContent.replaceChildren(emptyState("Select a search result", "Choose a project or person to inspect its connections.", "connections"));
+  setSearchBusy(true);
+
+  try {
+    const data = await api(`/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+    if (sequence !== state.searchSequence) return;
+    if (!Array.isArray(data.results)) throw new ApiError(0);
+    renderResults(data.results, query);
+    announce(`${data.results.length} ${data.results.length === 1 ? "result" : "results"} for ${query}.`);
+    if (data.results.length) {
+      await openNode(data.results[0].id, { resetHistory: true });
+    } else {
+      detailContent.replaceChildren(emptyState("Nothing selected", "A node’s relationships and supporting files will appear here.", "connections"));
+    }
+  } catch (error) {
+    if (error.name === "AbortError" || sequence !== state.searchSequence) return;
+    if (handleUnauthorized(error)) return;
+    resultCount.hidden = true;
+    resultsContent.replaceChildren(emptyState("Search not completed", "Review the message above and try again."));
+    searchError.textContent = errorMessage(error);
+    searchError.hidden = false;
+  } finally {
+    if (sequence === state.searchSequence) setSearchBusy(false);
+  }
+}
+
+accessForm.addEventListener("submit", connect);
+searchForm.addEventListener("submit", search);
+$("lock-button").addEventListener("click", () => {
+  displayAccess();
+  announce("Workspace locked.");
+});
+$("toggle-token").addEventListener("click", () => {
+  const show = accessToken.type === "password";
+  accessToken.type = show ? "text" : "password";
+  $("toggle-token").textContent = show ? "Hide" : "Show";
+  $("toggle-token").setAttribute("aria-pressed", String(show));
+});
+backButton.addEventListener("click", () => {
+  const previous = state.history.pop();
+  if (previous) openNode(previous, { focusAfter: true, scroll: true });
+});
+
+restoreAccess();

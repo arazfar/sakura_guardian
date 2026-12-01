@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#faf8fa">
+    <meta name="description" content="Search your private knowledge graph and follow relationships back to their source files.">
+    <title>Sakura Guardian</title>
+    <link rel="icon" type="image/svg+xml" href="/static/logo-mark.svg">
+    <link rel="stylesheet" href="/static/styles.css">
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="/" aria-label="Sakura Guardian home">
+          <img src="/static/logo-mark.svg" alt="" width="36" height="36">
+          <span class="wordmark"><strong>Sakura</strong> Guardian</span>
+        </a>
+        <div class="header-actions">
+          <span class="privacy-label" title="Each access token opens only its own graph">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
+            <span>Isolated workspace</span>
+          </span>
+          <button id="lock-button" class="button button-quiet" type="button" hidden>Lock workspace</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main-content">
+      <section id="boot-view" class="centered-view" aria-label="Loading Sakura Guardian">
+        <span class="spinner" aria-hidden="true"></span>
+        <p class="muted">Opening your workspace…</p>
+      </section>
+
+      <section id="access-view" class="access-view" aria-labelledby="access-title" hidden>
+        <div class="access-introduction">
+          <img class="access-mark" src="/static/logo-mark.svg" alt="" width="64" height="64">
+          <p class="eyebrow">Private knowledge explorer</p>
+          <h1 id="access-title">Find what’s connected.</h1>
+          <p class="introduction-copy">Search projects and people, follow their relationships, and see exactly which files support them.</p>
+        </div>
+        <form id="access-form" class="access-form" novalidate>
+          <label for="access-token">Access token</label>
+          <div class="token-field">
+            <input id="access-token" name="access-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="token-hint access-error">
+            <button id="toggle-token" class="token-toggle" type="button" aria-pressed="false">Show</button>
+          </div>
+          <p id="token-hint" class="field-hint">Use the token provided by your workspace operator.</p>
+          <div id="access-error" class="alert alert-error" role="alert" hidden></div>
+          <button id="access-submit" class="button button-primary button-full" type="submit">
+            <span id="access-submit-label">Continue to your workspace</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+          </button>
+        </form>
+        <p class="security-note">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
+          Your token stays in this tab and is never added to search URLs.
+        </p>
+      </section>
+
+      <section id="workspace-view" class="workspace-view" aria-labelledby="workspace-title" hidden>
+        <div class="workspace-introduction">
+          <p class="eyebrow">Your private graph</p>
+          <h1 id="workspace-title">What would you like to find?</h1>
+          <p>Search by project name, person, or source ID.</p>
+          <form id="search-form" class="search-form" role="search" novalidate>
+            <label class="sr-only" for="search-input">Search projects and people</label>
+            <div class="search-control">
+              <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>
+              <input id="search-input" type="search" placeholder="Try “Atlas” or a person’s name" maxlength="200" autocomplete="off" required>
+              <button id="search-submit" class="button button-primary" type="submit">
+                <span id="search-submit-label">Search</span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+              </button>
+            </div>
+            <div id="search-error" class="alert alert-error" role="alert" hidden></div>
+          </form>
+        </div>
+
+        <div class="explorer">
+          <aside class="panel results-panel" aria-labelledby="results-heading">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Discover</p>
+                <h2 id="results-heading">Search results</h2>
+              </div>
+              <span id="result-count" class="count-badge" hidden></span>
+            </div>
+            <p id="results-query" class="results-query" hidden></p>
+            <div id="results-content" class="panel-content">
+              <div class="empty-state">
+                <span class="empty-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg></span>
+                <h3>Start with a search</h3>
+                <p>Matching projects and people will appear here.</p>
+              </div>
+            </div>
+          </aside>
+
+          <section class="panel detail-panel" aria-labelledby="detail-heading">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Understand</p>
+                <h2 id="detail-heading">Connections</h2>
+              </div>
+              <button id="back-button" class="button button-back" type="button" hidden>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m6 6-6-6 6-6"></path></svg>
+                Back
+              </button>
+            </div>
+            <div id="detail-content" class="panel-content detail-content">
+              <div class="empty-state">
+                <span class="empty-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="m8.5 10.5 7-3M8.5 13.5l7 3"></path></svg></span>
+                <h3>Every connection has a source</h3>
+                <p>Select a result to follow its relationships and inspect supporting files.</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+    <div id="announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  </body>
+</html>

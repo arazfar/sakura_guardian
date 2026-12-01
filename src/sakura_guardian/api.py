@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .config import Settings
@@ -46,6 +50,26 @@ def _node_response(node: Node) -> NodeResponse:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     app = FastAPI(title="Sakura Guardian", version="0.1.0")
+    static_directory = Path(__file__).with_name("static")
+    app.mount(
+        "/static", StaticFiles(directory=static_directory), name="static"
+    )
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(
+            static_directory / "index.html",
+            headers={
+                "Cache-Control": "no-cache",
+                "Content-Security-Policy": (
+                    "default-src 'self'; script-src 'self'; style-src 'self'; "
+                    "img-src 'self'; connect-src 'self'; font-src 'self'; "
+                    "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+                ),
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     def authenticated_client(request: Request) -> str:
         client = client_for_authorization(
@@ -58,6 +82,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 headers={"WWW-Authenticate": "Bearer"},
             )
         return client
+
+    @app.get("/auth/check", status_code=204, include_in_schema=False)
+    def check_access(client: str = Depends(authenticated_client)) -> Response:
+        """Validate a UI token without exposing its client or reading a graph."""
+
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     @app.get("/search", response_model=SearchResponse)
     def search(

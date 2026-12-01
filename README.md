@@ -2,8 +2,8 @@
 
 A local hackathon prototype that builds one independent SQLite knowledge graph
 per client. FastAPI search and neighborhood reads are scoped only by a verified
-bearer token. There is no chat, embedding, LLM, watcher, frontend, or deployment
-component.
+bearer token. A small, responsive knowledge explorer is served by the same local
+process. There is no chat, embedding, LLM, watcher, or deployment component.
 
 ## Install
 
@@ -56,9 +56,28 @@ through one person. Harbor has its own unique `harbor-only.json` brief.
 uv run --frozen sakura-guardian serve
 ```
 
-Uvicorn binds only to `127.0.0.1:8000`. In another terminal with the same
-`SAKURA_DATA_DIR`, these commands load the generated tokens into shell variables
-without printing them:
+Uvicorn binds only to `127.0.0.1:8000`.
+
+### Use the knowledge explorer
+
+Open **http://127.0.0.1:8000** in a browser. No Node installation, frontend
+build, external fonts, or additional web server is needed. Get an operator demo
+token with one of these commands and paste it into the access form:
+
+```sh
+uv run --frozen sakura-guardian credentials show acme
+uv run --frozen sakura-guardian credentials show harbor
+```
+
+Search for `Atlas`, select the project, and follow `OWNED_BY` to see the owner and
+`atlas.json`. Following Mira Chen also reveals Acme's second project and its
+source. The interface keeps the token only in the current browser tab's session
+storage; **Lock workspace** clears it locally. Search URLs never contain the
+token, and the UI has no client selector. The equivalent curl flow remains
+below.
+
+In another terminal with the same `SAKURA_DATA_DIR`, these commands load the
+generated tokens into shell variables without printing them:
 
 ```sh
 ACME_TOKEN="$(uv run --frozen sakura-guardian credentials show acme)"
@@ -123,7 +142,9 @@ Coverage includes both Atlas answers, unique-record and 404 isolation, invalid
 credentials, ignored client hints, repeated facts and sources, idempotence,
 edits and deletions, failed-build preservation, conflicting names, symlinked
 files and folders, foreign keys and read-only connections, stable/capped search,
-and proof that an Acme rebuild leaves Harbor's database bytes unchanged.
+and proof that an Acme rebuild leaves Harbor's database bytes unchanged. UI
+routes are verified separately, including public static assets, restrictive
+security headers, and token checks that never open a graph database.
 
 ## Operator and connector boundaries
 
