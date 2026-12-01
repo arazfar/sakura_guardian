@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .config import Settings
-from .credentials import client_for_authorization
+from .config import CLIENT_LABELS, Settings
+from .credentials import client_for_authorization, token_for_client
 from .graph import Node
 from .store import (
     AmbiguousNodeID,
@@ -43,22 +44,33 @@ class NeighborhoodResponse(BaseModel):
     neighbors: list[NeighborResponse]
 
 
+class DemoSessionRequest(BaseModel):
+    workspace: Literal["acme", "harbor"]
+
+
+class DemoSessionResponse(BaseModel):
+    workspace: Literal["acme", "harbor"]
+    label: str
+    token: str
+
+
 def _node_response(node: Node) -> NodeResponse:
     return NodeResponse(id=node.id, type=node.type, name=node.name)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, demo_mode: bool = False) -> FastAPI:
     settings = settings or Settings.from_env()
     app = FastAPI(title="Sakura Guardian", version="0.1.0")
     static_directory = Path(__file__).with_name("static")
-    app.mount(
-        "/static", StaticFiles(directory=static_directory), name="static"
-    )
+    app.mount("/static", StaticFiles(directory=static_directory), name="static")
 
     @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        return FileResponse(
-            static_directory / "index.html",
+    def index() -> HTMLResponse:
+        page = (static_directory / "index.html").read_text(encoding="utf-8")
+        if demo_mode:
+            page = page.replace('data-demo="false"', 'data-demo="true"', 1)
+        return HTMLResponse(
+            page,
             headers={
                 "Cache-Control": "no-cache",
                 "Content-Security-Policy": (
@@ -88,6 +100,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Validate a UI token without exposing its client or reading a graph."""
 
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    if demo_mode:
+
+        @app.post("/demo/session", response_model=DemoSessionResponse)
+        def demo_session(
+            selection: DemoSessionRequest, response: Response
+        ) -> DemoSessionResponse:
+            """Issue only a freshly generated identity from this isolated demo."""
+
+            token = token_for_client(
+                settings.credentials_path, selection.workspace
+            )
+            verified = client_for_authorization(
+                f"Bearer {token}", settings.credentials_path
+            )
+            if verified != selection.workspace:
+                raise HTTPException(
+                    status_code=503, detail="Demo credentials unavailable"
+                )
+            response.headers["Cache-Control"] = "no-store"
+            return DemoSessionResponse(
+                workspace=verified,
+                label=CLIENT_LABELS[verified],
+                token=token,
+            )
 
     @app.get("/search", response_model=SearchResponse)
     def search(

@@ -5,13 +5,21 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from .config import CLIENT_NAMES, Settings
+from .credentials import create_credentials
+from .importer import rebuild_client
 
 
 class DemoSeedError(RuntimeError):
     """Seeding would overwrite an edited brief or follow a symlink."""
+
+
+class DemoRunError(RuntimeError):
+    """The isolated demo cannot acquire its requested loopback port."""
 
 
 def _brief(project_id: str, project: str, owner_id: str, owner: str) -> bytes:
@@ -73,3 +81,18 @@ def seed_demo(settings: Settings) -> None:
         source_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
         for filename, contents in DEMO_FILES[client_name].items():
             _write_if_unchanged(source_dir / filename, contents)
+
+
+@contextmanager
+def isolated_demo_settings() -> Iterator[Settings]:
+    """Build fresh graphs in a private root unrelated to operator settings."""
+
+    with tempfile.TemporaryDirectory(prefix="sakura-guardian-demo-") as root:
+        root_path = Path(root)
+        root_path.chmod(0o700)
+        settings = Settings(root_path)
+        create_credentials(settings.credentials_path)
+        seed_demo(settings)
+        for client_name in CLIENT_NAMES:
+            rebuild_client(settings.client(client_name))
+        yield settings

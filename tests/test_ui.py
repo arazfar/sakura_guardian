@@ -10,6 +10,9 @@ def test_ui_and_assets_are_available_without_graph_credentials(harness):
     assert index.headers["referrer-policy"] == "no-referrer"
     assert 'id="access-form"' in index.text
     assert 'id="search-form"' in index.text
+    assert 'data-demo="false"' in index.text
+    assert "Mock data" not in index.text
+    assert "presenter-workspace" not in index.text
     assert 'src="/static/logo-mark.svg"' in index.text
     assert "https://" not in index.text
 
@@ -25,6 +28,10 @@ def test_ui_and_assets_are_available_without_graph_credentials(harness):
     assert "localStorage" not in script.text
     assert 'aria-label="Sakura Guardian"' in logo.text
     assert harness.http.get("/static/not-present.js").status_code == 404
+    assert harness.http.post(
+        "/demo/session", json={"workspace": "acme"}
+    ).status_code == 404
+    assert harness.http.post("/demo/credentials", json={}).status_code == 404
 
     for token in harness.tokens.values():
         assert token not in index.text

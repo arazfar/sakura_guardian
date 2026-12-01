@@ -1,4 +1,6 @@
 const TOKEN_KEY = "sakura-guardian.access-token";
+const DEMO_MODE = document.documentElement.dataset.demo === "true";
+const DEMO_LABELS = { acme: "Acme", harbor: "Harbor" };
 const $ = (id) => document.getElementById(id);
 
 const views = {
@@ -32,7 +34,15 @@ const state = {
   nodeSequence: 0,
   searchController: null,
   nodeController: null,
+  authSequence: 0,
+  authController: null,
+  demoSequence: 0,
+  demoController: null,
+  demoTarget: "acme",
+  demoWorkspace: "acme",
 };
+let presenterWorkspace = null;
+let presenterSwitch = null;
 
 const ICONS = {
   search: '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>',
@@ -121,9 +131,22 @@ function cancelGraphRequests() {
   state.nodeSequence += 1;
 }
 
+function beginAuthRequest() {
+  state.authController?.abort();
+  const controller = new AbortController();
+  state.authController = controller;
+  const sequence = ++state.authSequence;
+  return { controller, sequence };
+}
+
+function invalidateAuthRequest() {
+  state.authController?.abort();
+  state.authSequence += 1;
+}
+
 function setView(name) {
   Object.entries(views).forEach(([key, view]) => { view.hidden = key !== name; });
-  $("lock-button").hidden = name !== "workspace";
+  $("lock-button").hidden = DEMO_MODE || name !== "workspace";
 }
 
 function emptyState(title, description, iconName = "search") {
@@ -169,6 +192,9 @@ function displayWorkspace() {
 }
 
 function displayAccess(message = "") {
+  invalidateAuthRequest();
+  state.demoController?.abort();
+  state.demoSequence += 1;
   cancelGraphRequests();
   resetExplorer();
   state.token = null;
@@ -184,7 +210,11 @@ function displayAccess(message = "") {
 
 function handleUnauthorized(error) {
   if (error.status !== 401) return false;
-  displayAccess("That access token is invalid or expired. Enter your token to continue.");
+  if (DEMO_MODE) {
+    showDemoError("This temporary demo credential is no longer valid. Stop and relaunch the demo.");
+  } else {
+    displayAccess("That access token is invalid or expired. Enter your token to continue.");
+  }
   return true;
 }
 
@@ -194,13 +224,15 @@ async function restoreAccess() {
     displayAccess();
     return;
   }
+  const { controller, sequence } = beginAuthRequest();
   state.token = token;
   try {
-    await api("/auth/check");
+    await api("/auth/check", { signal: controller.signal });
+    if (sequence !== state.authSequence) return;
     resetExplorer();
     displayWorkspace();
   } catch (error) {
-    if (error.name === "AbortError") return;
+    if (error.name === "AbortError" || sequence !== state.authSequence) return;
     const message = error.status === 401
       ? "Your saved access token is no longer valid. Enter your token to continue."
       : errorMessage(error);
@@ -210,6 +242,7 @@ async function restoreAccess() {
 
 async function connect(event) {
   event.preventDefault();
+  if (DEMO_MODE) return;
   const token = accessToken.value.trim();
   accessError.hidden = true;
   if (!token) {
@@ -219,25 +252,29 @@ async function connect(event) {
     return;
   }
 
+  const { controller, sequence } = beginAuthRequest();
   accessSubmit.disabled = true;
   accessSubmitLabel.textContent = "Checking access…";
   try {
-    await api("/auth/check", { token });
+    await api("/auth/check", { token, signal: controller.signal });
+    if (sequence !== state.authSequence) return;
     state.token = token;
     saveToken(token);
     resetExplorer();
     displayWorkspace();
     announce("Workspace opened. Search projects and people.");
   } catch (error) {
-    if (error.name === "AbortError") return;
+    if (error.name === "AbortError" || sequence !== state.authSequence) return;
     accessError.textContent = error.status === 401
       ? "That access token is invalid. Check the token and try again."
       : errorMessage(error);
     accessError.hidden = false;
     accessToken.focus();
   } finally {
-    accessSubmit.disabled = false;
-    accessSubmitLabel.textContent = "Continue to your workspace";
+    if (sequence === state.authSequence) {
+      accessSubmit.disabled = false;
+      accessSubmitLabel.textContent = "Continue to your workspace";
+    }
   }
 }
 
@@ -291,29 +328,91 @@ function renderDetailError(message, nodeId) {
   detailContent.replaceChildren(wrapper);
 }
 
-function relationshipCard(relationship) {
+function ownership(current, relationship) {
+  const outgoing = relationship.direction === "outgoing";
+  return {
+    project: outgoing ? current : relationship.node,
+    owner: outgoing ? relationship.node : current,
+  };
+}
+
+function followNeighbor(neighbor) {
+  if (state.selectedId && state.selectedId !== neighbor.id) {
+    state.history.push(state.selectedId);
+  }
+  openNode(neighbor.id, { focusAfter: true, scroll: true });
+}
+
+function factNodeName(node, isNeighbor) {
+  if (!isNeighbor) return element("strong", "fact-node-name", node.name);
+  const button = element("button", "neighbor-button");
+  button.type = "button";
+  button.setAttribute("aria-label", `Open ${node.name}, ${node.type}`);
+  button.append(
+    icon(node.type === "Person" ? "person" : "project"),
+    element("span", "neighbor-name", node.name),
+  );
+  button.addEventListener("click", () => followNeighbor(node));
+  return button;
+}
+
+function sourceDisclosure(filename, relationship, current) {
+  const { project, owner } = ownership(current, relationship);
+  const details = element("details", "source-details");
+  const summary = element("summary", "source-file");
+  summary.append(icon("file"), element("span", "", filename));
+
+  const imported = element("section", "imported-fact");
+  imported.setAttribute("aria-label", "Imported fact");
+  imported.append(element("h5", "", "Imported fact"));
+  imported.append(
+    element(
+      "p",
+      "imported-edge",
+      `${project.name} → OWNED_BY → ${owner.name}`,
+    ),
+  );
+  const fields = element("dl");
+  [
+    ["Project", `${project.name} (${project.id})`],
+    ["Owner", `${owner.name} (${owner.id})`],
+    ["Filename", filename],
+  ].forEach(([label, value]) => {
+    const row = element("div");
+    row.append(element("dt", "", label), element("dd", "", value));
+    fields.append(row);
+  });
+  imported.append(fields);
+  details.append(summary, imported);
+  return details;
+}
+
+function relationshipCard(relationship, current) {
   const card = element("li", "relationship-card");
   const main = element("div", "relationship-main");
   const direction = element("span", "direction-icon");
   direction.title = relationship.direction === "outgoing" ? "Outgoing relationship" : "Incoming relationship";
   direction.append(icon(relationship.direction === "outgoing" ? "arrowRight" : "arrowLeft"));
 
-  const copy = element("div");
-  const label = relationship.relationship === "OWNED_BY"
-    ? (relationship.direction === "incoming" ? "Owner of" : "Owned by")
-    : relationship.relationship.toLowerCase().replaceAll("_", " ");
-  copy.append(element("span", "relationship-label", label));
-
+  const copy = element("div", "relationship-copy");
   const neighbor = relationship.node;
-  const button = element("button", "neighbor-button");
-  button.type = "button";
-  button.setAttribute("aria-label", `Open ${neighbor.name}, ${neighbor.type}`);
-  button.append(icon(neighbor.type === "Person" ? "person" : "project"), element("span", "neighbor-name", neighbor.name));
-  button.addEventListener("click", () => {
-    if (state.selectedId && state.selectedId !== neighbor.id) state.history.push(state.selectedId);
-    openNode(neighbor.id, { focusAfter: true, scroll: true });
-  });
-  copy.append(button, element("span", "neighbor-type", `${neighbor.type} · ${neighbor.id}`));
+  if (relationship.relationship === "OWNED_BY") {
+    const { project, owner } = ownership(current, relationship);
+    copy.append(element("span", "relationship-label", "Project ownership"));
+    const answer = element("p", "relationship-answer");
+    answer.append(
+      factNodeName(owner, owner === neighbor),
+      document.createTextNode(" owns "),
+      factNodeName(project, project === neighbor),
+    );
+    copy.append(answer);
+  } else {
+    copy.append(
+      element("span", "relationship-label", relationship.relationship.toLowerCase().replaceAll("_", " ")),
+      factNodeName(neighbor, true),
+    );
+  }
+  copy.append(element("span", "neighbor-type", `${neighbor.type} · ${neighbor.id}`));
   main.append(direction, copy);
 
   const sourceBlock = element("div", "source-block");
@@ -321,9 +420,13 @@ function relationshipCard(relationship) {
   const sources = element("div", "source-list");
   if (relationship.sources.length) {
     relationship.sources.forEach((filename) => {
-      const source = element("span", "source-file");
-      source.append(icon("file"), document.createTextNode(filename));
-      sources.append(source);
+      if (relationship.relationship === "OWNED_BY") {
+        sources.append(sourceDisclosure(filename, relationship, current));
+      } else {
+        const source = element("span", "source-file");
+        source.append(icon("file"), document.createTextNode(filename));
+        sources.append(source);
+      }
     });
   } else {
     sources.append(element("span", "muted", "No source files recorded"));
@@ -333,7 +436,7 @@ function relationshipCard(relationship) {
   return card;
 }
 
-function relationshipGroup(direction, relationships) {
+function relationshipGroup(direction, relationships, current) {
   const section = element("section", "relationship-group");
   const title = direction === "outgoing" ? "Outgoing" : "Incoming";
   const heading = element("div", "relationship-group-heading");
@@ -342,7 +445,7 @@ function relationshipGroup(direction, relationships) {
     element("span", "", `${relationships.length} ${relationships.length === 1 ? "relationship" : "relationships"}`),
   );
   const list = element("ul", "relationship-list");
-  relationships.forEach((relationship) => list.append(relationshipCard(relationship)));
+  relationships.forEach((relationship) => list.append(relationshipCard(relationship, current)));
   section.append(heading, list);
   return section;
 }
@@ -365,7 +468,7 @@ function renderNode(data) {
   } else {
     ["outgoing", "incoming"].forEach((direction) => {
       const relationships = data.neighbors.filter((relationship) => relationship.direction === direction);
-      if (relationships.length) fragment.append(relationshipGroup(direction, relationships));
+      if (relationships.length) fragment.append(relationshipGroup(direction, relationships, data.node));
     });
   }
   detailContent.replaceChildren(fragment);
@@ -456,6 +559,107 @@ async function search(event) {
   }
 }
 
+function updatePresenter() {
+  if (!presenterWorkspace || !presenterSwitch) return;
+  presenterWorkspace.textContent = DEMO_LABELS[state.demoWorkspace];
+  const next = state.demoTarget === "acme" ? "harbor" : "acme";
+  presenterSwitch.textContent = `Present ${DEMO_LABELS[next]}`;
+}
+
+function setupDemoPresenter() {
+  const controls = element("div", "presenter-controls");
+  controls.setAttribute("aria-label", "Demo presenter controls");
+  controls.append(element("span", "mock-badge", "Mock data"));
+  const workspace = element("span", "workspace-label", "Workspace ");
+  presenterWorkspace = element("strong");
+  presenterWorkspace.id = "presenter-workspace";
+  workspace.append(presenterWorkspace);
+  presenterSwitch = element("button", "button presenter-switch", "Present Harbor");
+  presenterSwitch.id = "presenter-switch";
+  presenterSwitch.type = "button";
+  presenterSwitch.addEventListener("click", () => {
+    const target = state.demoTarget === "acme" ? "harbor" : "acme";
+    startDemoWorkspace(target);
+  });
+  controls.append(workspace, presenterSwitch);
+  document.querySelector(".header-actions").prepend(controls);
+  document.querySelector(".privacy-label").hidden = true;
+  updatePresenter();
+}
+
+async function requestDemoSession(workspace, signal) {
+  let response;
+  try {
+    response = await fetch("/demo/session", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ workspace }),
+      cache: "no-store",
+      signal,
+    });
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw new ApiError(0);
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new ApiError(response.status);
+  return data;
+}
+
+function showDemoError(message) {
+  state.demoController?.abort();
+  state.demoSequence += 1;
+  invalidateAuthRequest();
+  cancelGraphRequests();
+  state.token = null;
+  forgetToken();
+  resetExplorer();
+  announce("");
+  accessForm.hidden = true;
+  $("access-title").textContent = "Demo unavailable";
+  accessError.textContent = message;
+  accessError.hidden = false;
+  setView("access");
+}
+
+async function startDemoWorkspace(workspace) {
+  state.demoController?.abort();
+  const controller = new AbortController();
+  state.demoController = controller;
+  const sequence = ++state.demoSequence;
+  invalidateAuthRequest();
+  cancelGraphRequests();
+  state.token = null;
+  forgetToken();
+  state.demoTarget = workspace;
+  state.demoWorkspace = workspace;
+  updatePresenter();
+  resetExplorer();
+  announce("");
+  views.boot.querySelector("p").textContent = `Preparing ${DEMO_LABELS[workspace]}’s Atlas…`;
+  setView("boot");
+
+  try {
+    const session = await requestDemoSession(workspace, controller.signal);
+    if (sequence !== state.demoSequence) return;
+    if (
+      session?.workspace !== workspace
+      || session.label !== DEMO_LABELS[workspace]
+      || typeof session.token !== "string"
+      || !session.token
+    ) {
+      throw new ApiError(0);
+    }
+    state.token = session.token;
+    displayWorkspace();
+    searchInput.value = "Atlas";
+    await search({ preventDefault() {} });
+  } catch (error) {
+    if (error.name === "AbortError" || sequence !== state.demoSequence) return;
+    showDemoError(errorMessage(error));
+  }
+}
+
 accessForm.addEventListener("submit", connect);
 searchForm.addEventListener("submit", search);
 $("lock-button").addEventListener("click", () => {
@@ -473,4 +677,9 @@ backButton.addEventListener("click", () => {
   if (previous) openNode(previous, { focusAfter: true, scroll: true });
 });
 
-restoreAccess();
+if (DEMO_MODE) {
+  setupDemoPresenter();
+  startDemoWorkspace("acme");
+} else {
+  restoreAccess();
+}

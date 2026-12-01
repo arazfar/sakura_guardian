@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from sakura_guardian.demo import _brief
+from sakura_guardian.importer import rebuild_client
 
 
 def test_same_atlas_requests_return_only_the_authenticated_client(harness):
@@ -136,6 +137,7 @@ def test_caller_client_paths_and_headers_cannot_change_scope(harness):
 def test_importer_never_scans_the_common_source_parent(harness):
     common_file = harness.settings.data_dir / "sources" / "common.json"
     common_file.write_bytes(_brief("outside", "Common Secret", "out", "Out Sider"))
+    rebuild_client(harness.client("acme"))
     response = harness.get("acme", "/search?q=Common")
     assert response.json() == {"results": []}
 

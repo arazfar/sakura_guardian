@@ -1,5 +1,32 @@
 # sakura_guardian
 
+## 90-second offline demo
+
+After the locked dependencies are installed, launch everything with one command:
+
+```sh
+uv run --frozen sakura-guardian demo run
+```
+
+Open the printed loopback URL. No browser token setup, internet access, frontend
+build, or external assets are needed. Each launch generates fresh credentials
+and rebuilds both real mock graphs in a private temporary directory, ignoring
+`SAKURA_DATA_DIR` and `--data-dir`. The header always identifies **Mock data**
+and the active workspace.
+
+| Time | Presenter path |
+| --- | --- |
+| 0–15 sec | Launch and open the URL. **Acme → Atlas** is already on stage: **Mira Chen owns Atlas**, supported by `atlas.json`. |
+| 15–30 sec | Tab to `atlas.json` and press Enter. The **Imported fact** shows project `p-17`, owner `u-1`, the stored `OWNED_BY` direction, and the filename. |
+| 30–45 sec | Follow **Mira Chen**. Her incoming relationships show that she owns both **Atlas** and **Acme Beacon**. Open Acme Beacon and point out `acme-beacon.json`: one person connects two documents. |
+| 45–60 sec | Click **Present Harbor**. The same `p-17`/`atlas.json` now says **Noah Reed owns Atlas**. Follow Noah to verify the incoming relationship and matching filename. |
+| 60–75 sec | Search Harbor for **Acme Beacon**: **0 results**. Nothing from Acme leaks into Harbor's results, owner, evidence, history, or workspace label. |
+| 75–90 sec | Click **Present Acme** to return to Mira's Atlas. Stop with Ctrl+C; the temporary root is removed. Run the same command again for a completely fresh start. |
+
+If the default port is occupied, the command reports it without printing a URL;
+stop that process or use `uv run --frozen sakura-guardian demo run --port 8765`.
+For a one-time dependency install, use `uv sync --frozen --group dev` first.
+
 A local hackathon prototype that builds one independent SQLite knowledge graph
 per client. FastAPI search and neighborhood reads are scoped only by a verified
 bearer token. A small, responsive knowledge explorer is served by the same local
@@ -144,7 +171,9 @@ edits and deletions, failed-build preservation, conflicting names, symlinked
 files and folders, foreign keys and read-only connections, stable/capped search,
 and proof that an Acme rebuild leaves Harbor's database bytes unchanged. UI
 routes are verified separately, including public static assets, restrictive
-security headers, and token checks that never open a graph database.
+security headers, token checks that never open a graph database, isolated demo
+credential selection, temporary-root cleanup, repeat launch, occupied ports, and
+the complete absence of presenter routes in normal serve mode.
 
 ## Operator and connector boundaries
 

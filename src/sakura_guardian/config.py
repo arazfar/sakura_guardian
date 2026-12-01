@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CLIENT_NAMES = ("acme", "harbor")
+CLIENT_LABELS = {"acme": "Acme", "harbor": "Harbor"}
 DATA_DIR_ENV = "SAKURA_DATA_DIR"
 
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import errno
+import socket
 import sqlite3
 from pathlib import Path
 from collections.abc import Sequence
@@ -12,7 +14,7 @@ import uvicorn
 from .api import create_app
 from .config import CLIENT_NAMES, Settings, UnknownClientError
 from .credentials import CredentialError, create_credentials, token_for_client
-from .demo import DemoSeedError, seed_demo
+from .demo import DemoRunError, DemoSeedError, isolated_demo_settings, seed_demo
 from .extraction import ExtractionError
 from .importer import rebuild_client
 from .source import SourceReadError
@@ -37,8 +39,13 @@ def _parser() -> argparse.ArgumentParser:
     show = credential_commands.add_parser("show", help="Print one operator token")
     show.add_argument("client", choices=CLIENT_NAMES)
 
-    demo = commands.add_parser("demo", help="Seed deterministic local demo briefs")
-    demo.add_subparsers(dest="demo_command", required=True).add_parser("seed")
+    demo = commands.add_parser("demo", help="Seed or run the isolated demo")
+    demo_commands = demo.add_subparsers(dest="demo_command", required=True)
+    demo_commands.add_parser("seed", help="Seed the operator's demo folders")
+    demo_run = demo_commands.add_parser(
+        "run", help="Build and serve a fresh private 90-second demo"
+    )
+    demo_run.add_argument("--port", type=int, default=8000)
 
     build = commands.add_parser("build", help="Rebuild exactly one client's graph")
     build.add_argument("client", choices=CLIENT_NAMES)
@@ -48,12 +55,50 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_demo(port: int) -> int:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        listener.bind(("127.0.0.1", port))
+        listener.listen()
+    except OSError as exc:
+        listener.close()
+        if exc.errno == errno.EADDRINUSE:
+            raise DemoRunError(
+                f"Demo port {port} is already in use. Stop that process or "
+                "select another with --port."
+            ) from exc
+        raise
+
+    try:
+        with isolated_demo_settings() as settings:
+            actual_port = listener.getsockname()[1]
+            config = uvicorn.Config(
+                create_app(settings, demo_mode=True),
+                host="127.0.0.1",
+                port=actual_port,
+                log_level="warning",
+                access_log=False,
+                proxy_headers=False,
+            )
+            server = uvicorn.Server(config)
+            print(f"Open the demo: http://127.0.0.1:{actual_port}", flush=True)
+            print("Ctrl+C stops the demo and removes its temporary data.")
+            server.run(sockets=[listener])
+        return 0
+    finally:
+        listener.close()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    settings = Settings.from_env(args.data_dir)
 
     try:
+        if args.command == "demo" and args.demo_command == "run":
+            return _run_demo(args.port)
+
+        settings = Settings.from_env(args.data_dir)
         if args.command == "credentials":
             if args.credential_command == "create":
                 tokens = create_credentials(
@@ -90,6 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
     except (
         CredentialError,
+        DemoRunError,
         DemoSeedError,
         ExtractionError,
         OSError,
