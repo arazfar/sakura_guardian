@@ -27,6 +27,15 @@ def _ask(harness, client: str, question: str = QUESTION):
     return harness.post(client, "/knowledge/answer", json={"question": question})
 
 
+def _stream(harness, client: str, question: str = QUESTION):
+    return harness.post(client, "/knowledge/answer/stream", json={"question": question})
+
+
+def _events(response) -> list[dict]:
+    """The server-sent events of a stream reply, in order."""
+    return [json.loads(block[6:]) for block in response.text.split("\n\n") if block.startswith("data: ")]
+
+
 def _search(harness, client: str, question: str = QUESTION) -> list[dict]:
     return harness.get(client, "/knowledge/search", params={"q": question, "k": 5}).json()["results"]
 
@@ -159,3 +168,69 @@ def test_the_flag_and_the_route_follow_the_settings_without_a_restart(harness, a
         monkeypatch.delenv(name)
     assert harness.get("acme", "/me").json() == {"client": "acme", "answer": False}
     assert _ask(harness, "acme").json() == {"detail": "Answer synthesis is not configured"}
+    assert _stream(harness, "acme").json() == {"detail": "Answer synthesis is not configured"}
+
+
+# ---- The stream: the answer's text first, the citations when it ends
+
+
+def test_the_answer_streams_its_text_and_ends_with_the_citations(harness, answers):
+    answers.reply = {
+        "answer": "納期は" + ACME_ONLY + "です。",
+        "cautions": ["変更は未協議"],
+        "cites": [1, 2],
+    }
+    response = _stream(harness, "acme")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-store"
+    events = _events(response)
+    texts = [event["text"] for event in events if event["type"] == "text"]
+    (result,) = [event for event in events if event["type"] == "result"]
+    # The text grows monotonically while the model writes, one piece at a time.
+    assert len(texts) > 1
+    assert all(later.startswith(earlier) for earlier, later in zip(texts, texts[1:]))
+    assert texts[-1] == "納期は" + ACME_ONLY + "です。"
+    # The result carries the whole agreed shape, with the citations mapped to the passages.
+    assert result["answer"] == "納期は" + ACME_ONLY + "です。"
+    assert result["cautions"] == ["変更は未協議"]
+    assert [hit["doc_id"] for hit in result["citations"]] == _doc_ids(_search(harness, "acme")[:2])
+    assert all(set(hit) == {"doc_id", "title", "source", "date", "text"} for hit in result["citations"])
+
+
+def test_a_streamed_reply_in_a_code_fence_is_still_streamed_and_parsed(harness, answers):
+    answers.raw = "```json\n" + json.dumps(
+        {"answer": "納期は" + ACME_ONLY + "です。", "cautions": [], "cites": [1]},
+        ensure_ascii=False,
+    ) + "\n```"
+    events = _events(_stream(harness, "acme"))
+    texts = [event["text"] for event in events if event["type"] == "text"]
+    (result,) = [event for event in events if event["type"] == "result"]
+    assert texts and texts[-1] == "納期は" + ACME_ONLY + "です。"
+    assert result["answer"] == "納期は" + ACME_ONLY + "です。"
+    assert len(result["citations"]) == 1
+
+
+def test_a_model_that_breaks_after_partial_text_says_so_and_keeps_the_stream_open(harness, answers):
+    answers.raw = '{"answer": "納期は' # the JSON never closes
+    response = _stream(harness, "acme")
+    assert response.status_code == 200  # the stream had opened: no status can change any more
+    events = _events(response)
+    assert [event["text"] for event in events if event["type"] == "text"] == ["納期は"]
+    (error,) = [event for event in events if event["type"] == "error"]
+    assert error == {"type": "error", "detail": "Answer synthesis unavailable"}
+    assert not [event for event in events if event["type"] == "result"]
+
+
+def test_the_stream_cannot_be_pointed_at_another_client_and_needs_a_token(harness, answers):
+    response = harness.http.post(
+        "/knowledge/answer/stream",
+        json={"question": QUESTION, "client": "harbor"},
+        headers=harness.headers("acme"),
+    )
+    assert response.status_code == 200
+    assert ACME_ONLY in _events(response)[-1]["citations"][0]["text"]
+    for headers in ({}, {"Authorization": "Bearer not-a-real-token"}):
+        refused = harness.http.post("/knowledge/answer/stream", json={"question": QUESTION}, headers=headers)
+        assert refused.status_code == 401
+    assert len(answers.requests) == 1  # only acme's question ever reached the model

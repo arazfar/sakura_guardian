@@ -117,11 +117,17 @@ class _Handler(BaseHTTPRequestHandler):
         content = (
             standin.raw if standin.raw is not None else json.dumps(standin.reply, ensure_ascii=False)
         )
+        if payload.get("stream"):
+            self._stream_reply(standin, payload, content)
+        else:
+            self._whole_reply(standin, content)
+
+    def _whole_reply(self, standin, content: str) -> None:
         completion = {
             "id": "standin",
             "object": "chat.completion",
             "created": 0,
-            "model": payload.get("model", "stand-in"),
+            "model": "stand-in",
             "choices": [
                 {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": content}}
             ],
@@ -132,6 +138,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _stream_reply(self, standin, payload, content: str) -> None:
+        # Answer in small pieces, so tests see the answer grow across chunk boundaries.
+        pieces = [content[place : place + 20] for place in range(0, len(content), 20)] or [""]
+        self.send_response(standin.status)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()  # no Content-Length: the closed connection ends the stream
+        for piece in pieces:
+            chunk = {
+                "id": "standin",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": payload.get("model", "stand-in"),
+                "choices": [{"index": 0, "finish_reason": None, "delta": {"content": piece}}],
+            }
+            self.wfile.write(b"data: " + json.dumps(chunk, ensure_ascii=False).encode("utf-8") + b"\n\n")
+        self.wfile.write(b"data: [DONE]\n\n")
 
     def log_message(self, format, *args) -> None:  # keep the test output quiet
         pass

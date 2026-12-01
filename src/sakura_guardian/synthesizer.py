@@ -127,6 +127,77 @@ class Synthesis:
     cites: list[int]
 
 
+_UNESCAPE = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f"}
+
+
+class _AnswerStream:
+    """Pulls the answer's text out of the JSON object while the model is still writing it.
+
+    The agreed reply puts ``answer`` first, so its value can be shown as it
+    grows. Chunks may split anywhere — inside the key, inside an escape, inside
+    a ``\\uXXXX`` — so every boundary is fed one character at a time once the
+    value's opening quote is found.
+    """
+
+    KEY = '"answer"'
+
+    def __init__(self) -> None:
+        self._pending = ""  # raw text arrived but not yet classified
+        self._state = "key"  # key -> opening quote -> inside the value's text -> closed
+        self._escape = ""  # "", or "\\" for one pending character, or "u" plus up to four hex digits
+        self.answer = ""  # the value's text so far, un-escaped
+
+    def feed(self, chunk: str) -> bool:
+        """Take one more piece of the model's raw text; say whether the answer grew."""
+        self._pending += chunk
+        grew = False
+        while self._pending:
+            if self._state == "key":
+                start = self._pending.find(self.KEY)
+                if start == -1:
+                    # The key may be split across chunks: keep enough to complete it.
+                    self._pending = self._pending[-(len(self.KEY) - 1) :]
+                    break
+                self._pending = self._pending[start + len(self.KEY) :]
+                self._state = "opening"
+            elif self._state == "opening":
+                char, self._pending = self._pending[0], self._pending[1:]
+                if char == '"':
+                    self._state = "text"
+            elif self._state == "text":
+                if not self._escape:
+                    char, self._pending = self._pending[0], self._pending[1:]
+                    if char == "\\":
+                        self._escape = "\\"
+                    elif char == '"':
+                        self._state = "closed"
+                    else:
+                        self.answer += char
+                        grew = True
+                elif self._escape == "\\":
+                    char, self._pending = self._pending[0], self._pending[1:]
+                    if char == "u":
+                        self._escape = "u"
+                    else:
+                        self.answer += _UNESCAPE.get(char, char)
+                        self._escape = ""
+                        grew = True
+                else:  # collecting \uXXXX
+                    wanted = 5 - len(self._escape)
+                    take, self._pending = self._pending[:wanted], self._pending[wanted:]
+                    self._escape += take
+                    if len(self._escape) == 5:
+                        try:
+                            self.answer += chr(int(self._escape[1:], 16))
+                            grew = True
+                        except ValueError:
+                            pass  # not a real escape: drop it rather than break the stream
+                        self._escape = ""
+            else:  # closed: the answer is complete; the rest of the object is not streamed
+                self._pending = ""
+        return grew
+
+
 def _user_prompt(question: str, passages: Sequence[Passage]) -> str:
     lines = [f"質問: {question}", "", "資料の抜粋:"]
     for number, passage in enumerate(passages, 1):
@@ -203,26 +274,52 @@ class Synthesizer:
             max_retries=0,
         )
 
+    def _payload(self, question: str, passages: Sequence[Passage]) -> dict:
+        # Only model and messages are sent, plus the reasoning effort: JSON mode
+        # and temperature are not agreed with the ai& API yet, so nothing depends on them.
+        ask = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": _user_prompt(question, passages)},
+            ],
+        }
+        if self._reasoning != "off":
+            ask["reasoning_effort"] = self._reasoning
+        return ask
+
     def synthesize(self, question: str, passages: Sequence[Passage]) -> Synthesis:
         try:
-            # Only model and messages are sent, plus the reasoning effort: JSON mode
-            # and temperature are not agreed with the ai& API yet, so nothing depends on them.
-            ask = {
-                "model": self._model,
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": _user_prompt(question, passages)},
-                ],
-            }
-            if self._reasoning != "off":
-                ask["reasoning_effort"] = self._reasoning
-            reply = self._client.chat.completions.create(**ask)
+            reply = self._client.chat.completions.create(**self._payload(question, passages))
         except OpenAIError as exc:
             raise SynthesisError(f"the ai& API did not answer: {exc}") from exc
         content = reply.choices[0].message.content if reply.choices else None
         if not isinstance(content, str) or not content.strip():
             raise SynthesisError("the ai& API returned no message text")
         return _parse(content, len(passages))
+
+    def synthesize_stream(self, question: str, passages: Sequence[Passage]):
+        """Yield ``("text", <answer so far>)`` as the model writes, then ``("result", Synthesis)``.
+
+        May raise ``SynthesisError`` after text was already yielded: the caller's
+        stream is open by then, so the caller decides what to tell the reader.
+        """
+        extractor = _AnswerStream()
+        raw = ""
+        try:
+            stream = self._client.chat.completions.create(
+                **self._payload(question, passages), stream=True
+            )
+            for chunk in stream:
+                delta = chunk.choices[0].delta.content if chunk.choices else None
+                if not delta:
+                    continue
+                raw += delta
+                if extractor.feed(delta):
+                    yield ("text", extractor.answer)
+        except OpenAIError as exc:
+            raise SynthesisError(f"the ai& API did not answer: {exc}") from exc
+        yield ("result", _parse(raw, len(passages)))
 
 
 _cached: tuple[LLMConfig, Synthesizer] | None = None

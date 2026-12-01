@@ -101,6 +101,10 @@ always the stored passages themselves.
 | `GET /nodes/{id}/neighbors` | the node, its relationships, and the files that support each |
 | `GET /knowledge/search?q=&k=` | the `k` best passages (default 5, at most 25): `doc_id`, `title`, `source`, `date`, `text` |
 | `POST /knowledge/answer` | `{"question": "…"}` → the answer, its 注意点, and the passages it cited |
+| `POST /knowledge/answer/stream` | the same, as server-sent events: the answer's text while it is written, the citations at the end |
+
+The page uses the stream: the answer appears as the model writes it. The plain
+route waits and returns the whole answer at once, as curl does above.
 
 Every route needs `Authorization: Bearer <token>`; without a valid one the
 answer is 401. A `client=` parameter, a header or a path in the request changes

@@ -42,6 +42,18 @@ function problem(status, notLoaded) {
   return "サーバーがエラー（" + status + "）を返しました。もう一度お試しください。";
 }
 
+// One place talks to the server: every call carries the current token as its only credential.
+async function request(path, token = state.token, send = null) {
+  const headers = { Authorization: "Bearer " + token };
+  if (send) headers["Content-Type"] = "application/json";
+  return fetch(path, {
+    method: send ? "POST" : "GET",
+    headers,
+    body: send ? JSON.stringify(send) : undefined,
+    cache: "no-store",
+  });
+}
+
 // A token check and a graph lookup share one slot each, so only their newest reply is used.
 // A question lands in its own turn of the conversation, so every current reply is used — but
 // none asked with a token that is no longer current: a slow answer for the previous client
@@ -51,15 +63,8 @@ async function get(kind, path, token = state.token, send = null) {
   const turn = (newest[kind] = (newest[kind] || 0) + 1);
   let status = 0; // stays 0 when the server cannot be reached
   let body = null;
-  const headers = { Authorization: "Bearer " + token };
-  if (send) headers["Content-Type"] = "application/json";
   try {
-    const response = await fetch(path, {
-      method: send ? "POST" : "GET",
-      headers,
-      body: send ? JSON.stringify(send) : undefined,
-      cache: "no-store",
-    });
+    const response = await request(path, token, send);
     status = response.status;
     if (response.ok) body = await response.json();
   } catch (error) {
@@ -158,8 +163,8 @@ function setStatus(turn, text, isProblem = false) {
   status.classList.toggle("problem", isProblem);
 }
 
-// The written answer: its text, its 注意点, and the passages it rests on.
-function showAnswer(turn, body, started) {
+// The finished answer: its text, its 注意点, and the passages it rests on.
+function finishAnswer(turn, body, started) {
   turn.querySelector(".synth-text").textContent = body.answer;
   turn.querySelector(".synthesis").hidden = !body.answer;
   turn.querySelector(".cautions").replaceChildren(...body.cautions.map((text) => el("li", "", text)));
@@ -169,6 +174,79 @@ function showAnswer(turn, body, started) {
   followReply();
   if (!body.answer && body.citations.length === 0) return setStatus(turn, NOTHING_FOUND, true);
   setStatus(turn, body.citations.length + "件 · " + Math.round(performance.now() - started) + " ms");
+}
+
+// The passages alone, as the page shows them when the answer feature is off — and as it falls
+// back to them when the model cannot answer.
+async function showPassages(turn, question, started, note = "") {
+  const reply = await get("ask", "/knowledge/search?" + new URLSearchParams({ q: question, k: 5 }));
+  if (!reply) return;
+  if (reply.status !== 200) return setStatus(turn, problem(reply.status, NO_DOCUMENTS), true);
+  const hits = reply.body.results.slice(0, 5);
+  if (hits.length === 0) return setStatus(turn, NOTHING_FOUND, true);
+  turn.querySelector(".hint").textContent = RAW_HINT;
+  turn.querySelector(".passages").replaceChildren(...hits.map(passage));
+  followReply();
+  setStatus(turn, note + hits.length + "件 · " + Math.round(performance.now() - started) + " ms", !!note);
+}
+
+// The answer, written as it happens: the card's text grows with every event, and the sources
+// arrive at the end. False only when the server should fall back to the passages.
+async function streamAnswer(turn, question, started) {
+  const token = state.token;
+  let response = null;
+  let status = 0;
+  try {
+    response = await request("/knowledge/answer/stream", token, { question });
+    status = response.status;
+  } catch (error) {
+    status = 0;
+  }
+  if (token !== state.token) return true; // the token changed: this turn left with the conversation
+  if (status === 503) return false; // not configured any more, or no knowledge base: as before
+  if (status !== 200) {
+    setStatus(turn, problem(status, NO_DOCUMENTS), true);
+    return true;
+  }
+  turn.querySelector(".synthesis").hidden = false; // the card appears, its text grows below
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    let step;
+    try {
+      step = await reader.read();
+    } catch (error) {
+      step = { done: true };
+    }
+    if (step.done) break;
+    buffer += decoder.decode(step.value, { stream: true });
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop(); // the last piece may be an incomplete event
+    for (const block of blocks) {
+      const line = block.split("\n").find((piece) => piece.startsWith("data: "));
+      if (!line) continue;
+      if (token !== state.token) {
+        reader.cancel();
+        return true;
+      }
+      const event = JSON.parse(line.slice(6));
+      if (event.type === "text") {
+        turn.querySelector(".synth-text").textContent = event.text;
+        followReply();
+      } else if (event.type === "result") {
+        finishAnswer(turn, event, started);
+        return true;
+      } else {
+        // The model broke after the stream had opened: keep what it wrote, show the passages.
+        setStatus(turn, "回答は生成できませんでした。", true);
+        await showPassages(turn, question, started, "回答は生成できませんでした。 ");
+        return true;
+      }
+    }
+  }
+  setStatus(turn, "回答は生成できませんでした。", true); // the stream ended without an answer
+  return true;
 }
 
 async function ask(question) {
@@ -186,25 +264,14 @@ async function ask(question) {
     return $("token").focus(); // asked again as soon as a token is accepted
   }
   turn.querySelector(".answer").hidden = false;
-  setStatus(turn, state.synthesis ? "回答を生成中…" : "検索中…");
   const started = performance.now();
   if (state.synthesis) {
-    const written = await get("ask", "/knowledge/answer", state.token, { question });
-    if (written) {
-      if (written.status === 200) return showAnswer(turn, written.body, started);
-      if (written.status !== 503) return setStatus(turn, problem(written.status, NO_DOCUMENTS), true);
-    } else return;
-    // Not configured any more, or the model did not answer: fall back to the passages below.
+    setStatus(turn, "回答を生成中…");
+    if (await streamAnswer(turn, question, started)) return;
+    // Not configured any more, or no knowledge base: fall back to the passages.
   }
-  const reply = await get("ask", "/knowledge/search?" + new URLSearchParams({ q: question, k: 5 }));
-  if (!reply) return;
-  if (reply.status !== 200) return setStatus(turn, problem(reply.status, NO_DOCUMENTS), true);
-  const hits = reply.body.results.slice(0, 5);
-  if (hits.length === 0) return setStatus(turn, NOTHING_FOUND, true);
-  turn.querySelector(".hint").textContent = RAW_HINT;
-  turn.querySelector(".passages").replaceChildren(...hits.map(passage));
-  followReply();
-  setStatus(turn, hits.length + "件 · " + Math.round(performance.now() - started) + " ms");
+  setStatus(turn, "検索中…");
+  await showPassages(turn, question, started);
 }
 
 // ---- Graph

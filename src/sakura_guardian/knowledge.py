@@ -18,6 +18,7 @@ Authorization header of its requests.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import time
@@ -25,7 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -36,7 +37,7 @@ from kb.store import Store
 
 from .config import Settings
 from .store import SEARCH_RESULT_CAP
-from .synthesizer import Synthesizer, SynthesisError, get_synthesizer
+from .synthesizer import Synthesis, Synthesizer, SynthesisError, get_synthesizer
 
 
 log = logging.getLogger(__name__)
@@ -99,6 +100,20 @@ def _hit(passage: Passage) -> KnowledgeHit:
     )
 
 
+def _cited(synthesis: Synthesis, passages: list[Passage]) -> list[Passage]:
+    """The passages the model's cites point at; all of them when it pointed at none in particular."""
+    cited = [passages[number - 1] for number in synthesis.cites]
+    if not cited:
+        # The model pointed at no passage in particular: show all the context it was given.
+        cited = list(passages)
+    return cited
+
+
+def _event(kind: str, **fields) -> str:
+    """One server-sent event: ``data: {"type": kind, ...}`` followed by the blank line."""
+    return f"data: {json.dumps({'type': kind, **fields}, ensure_ascii=False)}\n\n"
+
+
 def _synthesizer_or_503() -> Synthesizer:
     synthesizer = get_synthesizer()
     if synthesizer is None:
@@ -158,12 +173,57 @@ def add_knowledge_routes(app: FastAPI, settings: Settings, authenticated_client:
             raise HTTPException(status_code=503, detail="Answer synthesis unavailable") from exc
         # The operator can watch each answer's cost in time: the model, not the retrieval, is what takes.
         log.info("answer for %s from %d passages in %.1fs", client, len(passages), time.perf_counter() - started)
-        cited = [passages[number - 1] for number in synthesis.cites]
-        if not cited:
-            # The model pointed at no passage in particular: show all the context it was given.
-            cited = list(passages)
         return AnswerResponse(
             answer=synthesis.answer,
             cautions=list(synthesis.cautions),
-            citations=[_hit(passage) for passage in cited],
+            citations=[_hit(passage) for passage in _cited(synthesis, passages)],
+        )
+
+    @app.post("/knowledge/answer/stream")
+    def knowledge_answer_stream(
+        request: AnswerRequest,
+        client: str = Depends(authenticated_client),
+    ):
+        """The same answer, written as it happens: the text first, the citations when it ends."""
+        synthesizer = _synthesizer_or_503()
+        try:
+            passages = _retrieve(settings, client, request.question, TOP_K)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            log.warning("knowledge search unavailable for %s: %s", client, exc)
+            raise HTTPException(status_code=503, detail="Knowledge base unavailable") from exc
+        if not passages:
+            # Nothing was found to answer from; the model is not asked.
+            events = [_event("result", answer="", cautions=[], citations=[])]
+            return StreamingResponse(
+                iter(events), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
+            )
+
+        def stream():
+            started = time.perf_counter()
+            try:
+                for kind, value in synthesizer.synthesize_stream(request.question, passages):
+                    if kind == "text":
+                        yield _event("text", text=value)
+                        continue
+                    synthesis = value
+                    yield _event(
+                        "result",
+                        answer=synthesis.answer,
+                        cautions=list(synthesis.cautions),
+                        citations=[hit.model_dump() for hit in (_hit(passage) for passage in _cited(synthesis, passages))],
+                    )
+                    # The operator can watch each answer's cost in time: the model, not the retrieval, is what takes.
+                    log.info(
+                        "answer for %s from %d passages in %.1fs",
+                        client,
+                        len(passages),
+                        time.perf_counter() - started,
+                    )
+            except SynthesisError as exc:
+                # The model broke after the stream had opened: the reader is told, and keeps what arrived.
+                log.warning("answer synthesis failed for %s: %s", client, exc)
+                yield _event("error", detail="Answer synthesis unavailable")
+
+        return StreamingResponse(
+            stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
         )
