@@ -130,14 +130,18 @@ nothing.
   `SAKURA_DATA_DIR=/some/folder` keeps the data somewhere other than
   `~/.local/share/sakura-guardian`.
 - **Written answers** need the ai& API, reached through an OpenAI-compatible
-  client. Set `AIAND_BASE_URL`, `AIAND_MODEL` and `AIAND_API_KEY` — as
-  environment variables, or with the same keys in a `.env` file in the folder
-  you run the command from (a real variable always wins over the file).
-  `AIAND_TIMEOUT` (seconds, default 60) is optional. Without all three the
-  feature stays off, `GET /me` says so, and the page keeps showing the
-  passages alone; the settings are re-read on every request, so no restart is
-  needed to turn it on or off. Be aware of what this sends out: the five
-  passages of the asking client's documents, and the question.
+  client. Set `AIAND_API_KEY` — as an environment variable, or with the same
+  key in a `.env` file in the folder you run the command from (a real variable
+  always wins over the file, and its keys are read without case). The key is
+  the only required setting: the endpoint defaults to
+  `https://api.aiand.com/v1`, the model to DeepSeek Flash
+  (`deepseek-ai/deepseek-v4.1-flash-1017`); override them with
+  `AIAND_BASE_URL` and `AIAND_MODEL`. `AIAND_TIMEOUT` (seconds, default 60)
+  is optional too. Without a key the feature stays off, `GET /me` says so, and
+  the page keeps showing the passages alone; the settings are re-read on every
+  request, so no restart is needed to turn it on or off. Be aware of what this
+  sends out: the five passages of the asking client's documents, and the
+  question.
 - After using this branch, the full version needs its knowledge base ingested
   again: both keep it in `knowledge/<client>.sqlite`, in different formats.
 - `EMBED_BACKEND=hash` works without the model (keyword-like matching only). Set

@@ -111,10 +111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if config is not None:
                 print(f"Answer synthesis: on, model {config.model} via the ai& API")
             else:
-                print(
-                    "Answer synthesis: off; set AIAND_BASE_URL, AIAND_MODEL and"
-                    " AIAND_API_KEY to turn it on"
-                )
+                print("Answer synthesis: off; set AIAND_API_KEY to turn it on")
             for client in CLIENT_NAMES:
                 token = token_for_client(settings.credentials_path, client)
                 print(f"{client}: {token}", flush=True)

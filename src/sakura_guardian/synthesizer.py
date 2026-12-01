@@ -1,11 +1,12 @@
 """The answer, written by a model: the question and its passages in, one grounded reply out.
 
 The model is the ai& API, reached through an OpenAI-compatible client, and it
-stays off until the operator configures it: ``AIAND_BASE_URL``, ``AIAND_MODEL``
-and ``AIAND_API_KEY`` — environment variables, or the same keys in a ``.env``
-file in the folder the server is run from (a real variable always wins over the
-file). Without all three there is no synthesizer, ``GET /me`` says so, and the
-page keeps showing passages as it does without this module.
+stays off until the operator sets the key: ``AIAND_API_KEY`` — an environment
+variable, or the same key in a ``.env`` file in the folder the server is run
+from (a real variable always wins over the file). The endpoint and the model
+have defaults — the ai& API's address and its DeepSeek Flash — so the key is
+the only required setting. Without it there is no synthesizer, ``GET /me`` says
+so, and the page keeps showing passages as it does without this module.
 
 The model only ever receives the question and the passages retrieved for the
 asking client — five of them, from that client's own knowledge base. What it
@@ -27,11 +28,13 @@ from openai import OpenAI, OpenAIError
 
 from kb.models import Passage
 
-BASE_URL_ENV = "AIAND_BASE_URL"
 API_KEY_ENV = "AIAND_API_KEY"
+BASE_URL_ENV = "AIAND_BASE_URL"
 MODEL_ENV = "AIAND_MODEL"
 TIMEOUT_ENV = "AIAND_TIMEOUT"
 DOTENV_FILE = ".env"
+DEFAULT_BASE_URL = "https://api.aiand.com/v1"  # OpenAI-compatible: /chat/completions and /models
+DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"  # DeepSeek Flash
 DEFAULT_TIMEOUT = 60.0
 
 SOURCE_NAMES = {"email": "メール", "minutes": "議事録", "chat": "チャット", "document": "文書"}
@@ -61,7 +64,11 @@ class LLMConfig:
 
 
 def _dotenv(path: Path) -> dict[str, str]:
-    """The ``KEY=VALUE`` lines of a ``.env`` file, quotes stripped; missing file, none."""
+    """The ``KEY=VALUE`` lines of a ``.env`` file, quotes stripped; missing file, none.
+
+    Keys are kept without case (upper-case), so ``aiand_api_key`` in the file
+    is read like ``AIAND_API_KEY``.
+    """
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
@@ -72,29 +79,36 @@ def _dotenv(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        values.setdefault(key.strip(), value.strip().strip("'\""))
+        values.setdefault(key.strip().upper(), value.strip().strip("'\""))
     return values
 
 
 def llm_config() -> LLMConfig | None:
     """The ai& settings, or None while the feature is off.
 
-    Re-read on every call, so the operator can turn the feature on or off by
-    editing the environment or the ``.env`` file, without restarting the server.
+    Only the key is required; the endpoint and the model fall back to the ai&
+    API's address and its DeepSeek Flash. Re-read on every call, so the
+    operator can turn the feature on or off by editing the environment or the
+    ``.env`` file, without restarting the server.
     """
     file_values = _dotenv(Path.cwd() / DOTENV_FILE)
 
     def pick(name: str) -> str:
         return (os.environ.get(name) or file_values.get(name) or "").strip()
 
-    base_url, api_key, model = pick(BASE_URL_ENV), pick(API_KEY_ENV), pick(MODEL_ENV)
-    if not (base_url and api_key and model):
+    api_key = pick(API_KEY_ENV)
+    if not api_key:
         return None
     try:
         timeout = float(pick(TIMEOUT_ENV) or DEFAULT_TIMEOUT)
     except ValueError:
         timeout = DEFAULT_TIMEOUT
-    return LLMConfig(base_url=base_url, api_key=api_key, model=model, timeout=timeout)
+    return LLMConfig(
+        base_url=pick(BASE_URL_ENV) or DEFAULT_BASE_URL,
+        api_key=api_key,
+        model=pick(MODEL_ENV) or DEFAULT_MODEL,
+        timeout=timeout,
+    )
 
 
 @dataclass(frozen=True)

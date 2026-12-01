@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from sakura_guardian.synthesizer import LLMConfig, llm_config
 
+DEFAULTS = dict(
+    base_url="https://api.aiand.com/v1",
+    model="deepseek-ai/deepseek-v4.1-flash-1017",
+    timeout=60.0,
+)
+
 
 def test_the_settings_can_come_from_a_dotenv_file(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -23,6 +29,18 @@ def test_the_settings_can_come_from_a_dotenv_file(tmp_path, monkeypatch):
     )
 
 
+def test_the_key_alone_is_enough_and_the_rest_falls_back_to_the_defaults(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("AIAND_API_KEY=key-from-file\n", encoding="utf-8")
+    assert llm_config() == LLMConfig(api_key="key-from-file", **DEFAULTS)
+
+
+def test_the_file_key_is_read_without_case(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("aiand_api_key=key-from-file\n", encoding="utf-8")
+    assert llm_config() == LLMConfig(api_key="key-from-file", **DEFAULTS)
+
+
 def test_a_real_environment_variable_wins_over_the_file(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text(
@@ -36,7 +54,7 @@ def test_a_real_environment_variable_wins_over_the_file(tmp_path, monkeypatch):
     )
 
 
-def test_partial_settings_leave_the_feature_off(tmp_path, monkeypatch):
+def test_a_key_without_a_base_url_or_model_leaves_the_feature_off(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text(
         "AIAND_BASE_URL=https://api.example.invalid/v1\nAIAND_MODEL=glm-test\n",
@@ -47,15 +65,11 @@ def test_partial_settings_leave_the_feature_off(tmp_path, monkeypatch):
 
 def test_an_unparsable_timeout_falls_back_to_the_default(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("AIAND_BASE_URL", "https://api.example.invalid/v1")
-    monkeypatch.setenv("AIAND_MODEL", "glm-test")
     monkeypatch.setenv("AIAND_API_KEY", "key")
     monkeypatch.setenv("AIAND_TIMEOUT", "soon")
-    assert llm_config() == LLMConfig(
-        base_url="https://api.example.invalid/v1", api_key="key", model="glm-test"
-    )
+    assert llm_config() == LLMConfig(api_key="key", **DEFAULTS)
 
 
-def test_without_settings_or_a_file_there_is_no_configuration(tmp_path, monkeypatch):
+def test_without_a_key_anywhere_there_is_no_configuration(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert llm_config() is None
