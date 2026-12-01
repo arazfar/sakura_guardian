@@ -9,6 +9,7 @@ from .config import Settings
 from .credentials import client_for_authorization
 from .graph import Node
 from .knowledge import add_knowledge_routes
+from .me import add_me_route
 from .store import (
     AmbiguousNodeID,
     GraphUnavailable,
@@ -104,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     add_knowledge_routes(app, settings, authenticated_client)
+    add_me_route(app, authenticated_client)
     return app
 
 
