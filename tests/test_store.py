@@ -1,5 +1,7 @@
 """kb.store: keyword and vector search over one SQLite file."""
 
+import sqlite3
+
 import numpy as np
 import pytest
 
@@ -97,10 +99,36 @@ def test_build_replaces_the_whole_file_whatever_was_there(path):
     with Store(path) as store:
         assert store.keyword_search("追加情報", k=10) == ["NEW-1#000"]
         assert store.keyword_search("納期", k=10) == []  # the old documents are gone
-    path.write_bytes(b"not a knowledge base")  # e.g. a file in another format
+    path.write_bytes(b"not a knowledge base")
     Store.build(path, DOCS, CHUNKS, VECTORS, "test:eye")
     with Store(path) as store:
         assert store.keyword_search("電源", k=10) == ["SPC-1#001"]
+
+
+def test_build_replaces_a_database_in_another_format_even_while_it_is_open(tmp_path):
+    # An earlier version kept other tables in a write-ahead-log database at the same path.
+    path = tmp_path / "kb.sqlite"
+    old = sqlite3.connect(path)
+    old.execute("PRAGMA journal_mode = WAL")
+    old.executescript(
+        """CREATE TABLE nodes (id TEXT PRIMARY KEY, label TEXT NOT NULL, access TEXT, props TEXT NOT NULL);
+           CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+           CREATE VIRTUAL TABLE chunk_terms USING fts5(node_id UNINDEXED, terms);
+           INSERT INTO meta VALUES ('embedder', 'test:eye'), ('client', 'acme');
+           INSERT INTO nodes VALUES ('chunk:OLD-1#000', 'Chunk', 'manager', '{}');"""
+    )
+    assert {p.name for p in tmp_path.iterdir()} == {"kb.sqlite", "kb.sqlite-wal", "kb.sqlite-shm"}
+    try:
+        Store.build(path, DOCS, CHUNKS, VECTORS, "test:eye")
+        with Store(path) as store:
+            assert store.keyword_search("納期", k=10) == ["SPC-1#000", "MEM-1#000"]
+            assert store.vector_search(AXIS[2], k=1) == ["MEM-1#000"]
+            assert store.passage("SPC-1#001").title == "SPC-1 title"
+    finally:
+        old.close()
+    with sqlite3.connect(path) as conn:
+        tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "nodes" not in tables and {"documents", "chunks", "meta"} <= tables
 
 
 def test_an_empty_knowledge_base_answers_nothing(tmp_path):

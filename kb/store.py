@@ -112,6 +112,9 @@ class Store:
         except BaseException:
             unfinished.unlink(missing_ok=True)
             raise
+        # A file in another format may have left a journal beside it; SQLite would apply it to the new file.
+        for leftover in ("-wal", "-shm", "-journal"):
+            path.with_name(path.name + leftover).unlink(missing_ok=True)
         os.replace(unfinished, path)
 
     def __enter__(self) -> Store:

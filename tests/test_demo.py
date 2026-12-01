@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,9 +14,9 @@ from kb.metadata import MetadataError
 from kb.store import Store
 from sakura_guardian import cli
 from sakura_guardian.config import CLIENT_NAMES, Settings
-from sakura_guardian.credentials import token_for_client
-from sakura_guardian.demo import DEMO_DOCUMENTS, DemoSeedError, seed_demo
-from sakura_guardian.importer import rebuild_knowledge
+from sakura_guardian.credentials import create_credentials, token_for_client
+from sakura_guardian.demo import DEMO_DOCUMENTS, DEMO_FILES, DemoSeedError, seed_demo
+from sakura_guardian.importer import rebuild_client, rebuild_knowledge
 from sakura_guardian.source import SourceReadError
 
 OUTSIDE_DOC = """---
@@ -236,6 +237,43 @@ def test_demo_start_can_be_run_again_and_keeps_the_same_tokens(tmp_path, served,
     assert cli.main(["--data-dir", str(data), "demo", "start"]) == 0
     assert capsys.readouterr().out.splitlines()[-2:] == first
     assert [options["port"] for _, options in served] == [8000, 8000]
+
+
+def test_demo_start_takes_over_a_data_folder_left_by_the_full_version(tmp_path, served, capsys):
+    # What the full version leaves behind: credentials, briefs, graphs, no documents
+    # folder, and a knowledge file with other tables in write-ahead-log mode.
+    data = tmp_path / "runtime"
+    settings = Settings(data)
+    tokens = create_credentials(settings.credentials_path)
+    for client in CLIENT_NAMES:
+        source_dir = settings.client(client).source_dir
+        source_dir.mkdir(parents=True)
+        for filename, contents in DEMO_FILES[client].items():
+            (source_dir / filename).write_bytes(contents)
+        rebuild_client(settings.client(client))
+    old_knowledge = settings.client("acme").knowledge_path
+    old_knowledge.parent.mkdir()
+    old = sqlite3.connect(old_knowledge)
+    old.execute("PRAGMA journal_mode = WAL")
+    old.executescript(
+        """CREATE TABLE nodes (id TEXT PRIMARY KEY, label TEXT NOT NULL, access TEXT, props TEXT NOT NULL);
+           CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+           CREATE VIRTUAL TABLE chunk_terms USING fts5(node_id UNINDEXED, terms);
+           INSERT INTO meta VALUES ('embedder', 'hash:char-ngram-v1:1024'), ('client', 'acme');"""
+    )
+    old.close()
+
+    assert cli.main(["--data-dir", str(data), "demo", "start"]) == 0
+    printed = capsys.readouterr().out
+    assert printed.splitlines()[-2:] == [f"acme: {tokens['acme']}", f"harbor: {tokens['harbor']}"]  # reused, not replaced
+    assert sorted(path.name for path in old_knowledge.parent.iterdir()) == ["acme.sqlite", "harbor.sqlite"]
+    ((app, _),) = served
+    with TestClient(app) as http:
+        for client, phrase in (("acme", "2027年2月15日"), ("harbor", "2027年6月30日")):
+            passages = http.get(
+                "/knowledge/search", params={"q": "納期は？", "k": 1}, headers={"Authorization": f"Bearer {tokens[client]}"}
+            )
+            assert passages.status_code == 200 and phrase in passages.text
 
 
 def test_demo_start_does_not_serve_when_a_build_fails(tmp_path, served, capsys):
