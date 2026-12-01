@@ -1,22 +1,28 @@
 [project]
-name = "zero-search-time"
+name = "sakura-guardian"
 version = "0.1.0"
-description = "Knowledge base + retrieval for the zero-search-time build"
-requires-python = ">=3.11,<3.14"
+description = "A local, client-isolated knowledge graph prototype"
+readme = "README.md"
+requires-python = ">=3.10"
 dependencies = [
-    "huggingface-hub>=2.5.0",
-    "numpy",
-    "onnxruntime>=1.32.0",
-    "pyyaml",
-    "tokenizers>=0.23.3",
+    "fastapi>=0.115,<1.0",
+    "pydantic>=2.9,<3.0",
+    "uvicorn>=0.30,<1.0",
 ]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "httpx>=0.27,<1.0",
+    "pytest>=8,<10",
+]
+
+[project.scripts]
+sakura-guardian = "sakura_guardian.cli:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
 testpaths = ["tests"]
-markers = [
-    "model: needs a real embedding model (downloads weights); deselect with -m 'not model'",
-]
+addopts = "-q"

@@ -1,7 +1,11 @@
 .venv/
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
+.coverage
+htmlcov/
 .env
-# generated knowledge-base artifacts (rebuilt by ingest)
-data/
+.sakura-guardian/
+.runtime/
+*.sqlite
+*.sqlite3
