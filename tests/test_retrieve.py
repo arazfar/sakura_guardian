@@ -56,7 +56,7 @@ def test_a_question_keyword_search_cannot_match_is_still_answered_by_vectors(sto
 def test_at_most_k_passages_are_returned(store):
     assert len(retrieve.hybrid_search(store, "納期", HashEmbedder())) == retrieve.TOP_K == 5
     assert len(retrieve.hybrid_search(store, "納期", HashEmbedder(), k=2)) == 2
-    assert len(retrieve.hybrid_search(store, "納期", HashEmbedder(), k=100)) == 21  # every passage there is
+    assert len(retrieve.hybrid_search(store, "納期", HashEmbedder(), k=100)) == 19  # every passage there is
 
 
 def test_searching_with_another_embedder_than_the_one_ingested_with_is_refused(store):

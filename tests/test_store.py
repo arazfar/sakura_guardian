@@ -18,10 +18,7 @@ def _doc(doc_id: str, body: str, date: str) -> Document:
 
 def _chunk(doc: Document, seq: int, start: int, end: int) -> Chunk:
     text = doc.body[start:end]
-    return Chunk(
-        chunk_id=f"{doc.id}#{seq:03d}", doc_id=doc.id, seq=seq, text=text,
-        char_start=start, char_end=end, section="", embed_text=text,
-    )  # fmt: skip
+    return Chunk(chunk_id=f"{doc.id}#{seq:03d}", doc_id=doc.id, text=text, embed_text=text)
 
 
 SPEC = _doc("SPC-1", "納期は2027年2月15日とする。電源は200V 30Aを4系統用意する。", "2026-11-10")

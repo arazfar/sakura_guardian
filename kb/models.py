@@ -39,19 +39,12 @@ class Document:
 
 @dataclass(frozen=True)
 class Chunk:
-    """A contiguous span of a Document body: the unit that is searched.
+    """A passage of a Document: the unit that is searched."""
 
-    Invariant: ``text == document.body[char_start:char_end]``.
-    """
-
-    chunk_id: str  # f"{doc_id}#{seq:03d}"
+    chunk_id: str  # f"{doc_id}#{seq:03d}", seq counting the document's passages from 0
     doc_id: str
-    seq: int  # 0-based position within the document
-    text: str
-    char_start: int
-    char_end: int
-    section: str  # heading path / subject / channel; "" when none
-    embed_text: str  # what gets indexed: a short context header + text
+    text: str  # what is shown
+    embed_text: str  # what is indexed: one line saying where the passage is from, then the text
 
 
 @dataclass(frozen=True)

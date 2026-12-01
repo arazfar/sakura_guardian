@@ -108,7 +108,7 @@ def test_a_build_never_reads_the_common_parent_or_another_clients_folder(built):
     (documents / "shared").mkdir()
     (documents / "shared" / "OUT-002.md").write_text(OUTSIDE_DOC.replace("OUT-001", "OUT-002"), encoding="utf-8")
     before = _doc_ids(built.client("acme"))
-    assert rebuild_knowledge(built.client("acme"), HashEmbedder()) == (6, 21)
+    assert rebuild_knowledge(built.client("acme"), HashEmbedder()) == (6, 19)
     assert _doc_ids(built.client("acme")) == before
     assert not any("秘密文書" in passage.text for passage in _passages(built.client("acme")))
 
@@ -118,7 +118,7 @@ def test_edits_and_deletions_take_effect_without_touching_the_other_client(built
     documents = built.client("acme").documents_dir
     (documents / "documents" / "MEM-20261120-01.md").unlink()
     (documents / "documents" / "OUT-001.md").write_text(OUTSIDE_DOC, encoding="utf-8")
-    assert rebuild_knowledge(built.client("acme"), HashEmbedder()) == (6, 21)
+    assert rebuild_knowledge(built.client("acme"), HashEmbedder()) == (6, 19)
     ids = _doc_ids(built.client("acme"))
     assert "OUT-001" in ids and "MEM-20261120-01" not in ids
     assert _file_hash(built.client("harbor").knowledge_path) == harbor_before
@@ -201,7 +201,7 @@ def test_build_rebuilds_one_clients_graph_and_knowledge_base_and_no_others(tmp_p
     assert cli.main(["--data-dir", str(data), "build", "acme"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "Seeded Acme and Harbor demo briefs and documents",
-        "Built acme: 3 nodes, 2 edges, 2 edge sources; 6 documents, 21 passages",
+        "Built acme: 3 nodes, 2 edges, 2 edge sources; 6 documents, 19 passages",
     ]
     settings = Settings(data)
     assert settings.client("acme").database_path.exists() and settings.client("acme").knowledge_path.exists()
