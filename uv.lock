@@ -563,14 +563,13 @@ wheels = [
 [[package]]
 name = "sakura-guardian"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "huggingface-hub" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "onnxruntime" },
-    { name = "pydantic" },
     { name = "pyyaml" },
     { name = "tokenizers" },
     { name = "uvicorn" },
@@ -588,7 +587,6 @@ requires-dist = [
     { name = "huggingface-hub", specifier = ">=2.5.0" },
     { name = "numpy" },
     { name = "onnxruntime", specifier = ">=1.32.0" },
-    { name = "pydantic", specifier = ">=2.9,<3.0" },
     { name = "pyyaml" },
     { name = "tokenizers", specifier = ">=0.23.3" },
     { name = "uvicorn", specifier = ">=0.30,<1.0" },
