@@ -75,7 +75,8 @@ class Store:
         self.path = Path(path)
         if not self.path.is_file():
             raise FileNotFoundError(f"no knowledge base at {self.path}")
-        self._conn = sqlite3.connect(self.path)
+        # Read-only: a search can never write to the file or create one beside it.
+        self._conn = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True)
 
     @staticmethod
     def build(

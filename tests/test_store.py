@@ -135,6 +135,28 @@ def test_an_empty_knowledge_base_answers_nothing(tmp_path):
         assert store.vector_search(AXIS[0], k=10) == []
 
 
+def test_a_store_is_read_only_and_searching_leaves_every_file_as_it_was(tmp_path):
+    folder = tmp_path / "顧客 データ #1?"  # the path goes into a URI: spaces, Japanese, "#" and "?" must survive
+    Store.build(folder / "acme 知識.sqlite", DOCS, CHUNKS, VECTORS, "test:eye")
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    assert list(before) == ["acme 知識.sqlite"]
+    with Store(folder / "acme 知識.sqlite") as store:
+        store.check_embedder("test:eye")
+        assert store.keyword_search("納期", k=10) == ["SPC-1#000", "MEM-1#000"]
+        assert store.vector_search(AXIS[1], k=1) == ["SPC-1#001"]
+        assert store.passage("SPC-1#001").doc_id == "SPC-1"
+        for write in (
+            "INSERT INTO meta (key, value) VALUES ('x', 'y')",
+            "DELETE FROM chunks",
+            "UPDATE documents SET title = 'changed'",
+            "CREATE TABLE extra (x)",
+        ):
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                store._conn.execute(write)
+        assert {path.name: path.read_bytes() for path in folder.iterdir()} == before  # while it is open
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == before  # and after it is closed
+
+
 def test_opening_a_missing_file_fails_and_creates_nothing(tmp_path):
     with pytest.raises(FileNotFoundError):
         Store(tmp_path / "missing.sqlite")
