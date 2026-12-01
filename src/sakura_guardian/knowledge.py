@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -149,12 +150,15 @@ def add_knowledge_routes(app: FastAPI, settings: Settings, authenticated_client:
         if not passages:
             # Nothing was found to answer from; the model is not asked.
             return AnswerResponse(answer="", decisions=[], cautions=[], citations=[])
+        started = time.perf_counter()
         try:
             synthesis = synthesizer.synthesize(request.question, passages)
         except SynthesisError as exc:
             # The model did not answer or broke the agreed shape. The operator sees why; the caller does not.
             log.warning("answer synthesis failed for %s: %s", client, exc)
             raise HTTPException(status_code=503, detail="Answer synthesis unavailable") from exc
+        # The operator can watch each answer's cost in time: the model, not the retrieval, is what takes.
+        log.info("answer for %s from %d passages in %.1fs", client, len(passages), time.perf_counter() - started)
         cited = [passages[number - 1] for number in synthesis.cites]
         if not cited:
             # The model pointed at no passage in particular: show all the context it was given.

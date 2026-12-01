@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sqlite3
 from pathlib import Path
 from collections.abc import Sequence
@@ -71,6 +72,8 @@ def _build(settings: Settings, client_name: str) -> str:
 
 
 def _serve(settings: Settings, port: int) -> None:
+    # INFO from the app's loggers reaches the console: e.g. how long each written answer took.
+    logging.basicConfig(level=logging.INFO)
     uvicorn.run(
         create_app(settings),
         host="127.0.0.1",
