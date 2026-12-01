@@ -7,6 +7,7 @@ from sakura_guardian.synthesizer import LLMConfig, llm_config
 DEFAULTS = dict(
     base_url="https://api.aiand.com/v1",
     model="deepseek-ai/deepseek-v4.1-flash-1017",
+    reasoning="none",
     timeout=60.0,
 )
 
@@ -52,6 +53,15 @@ def test_a_real_environment_variable_wins_over_the_file(tmp_path, monkeypatch):
     assert llm_config() == LLMConfig(
         base_url="https://file.invalid/v1", api_key="key-shell", model="glm-shell"
     )
+
+
+def test_the_reasoning_effort_can_be_raised_or_left_unset(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AIAND_API_KEY", "key")
+    monkeypatch.setenv("AIAND_REASONING", "high")
+    assert llm_config().reasoning == "high"
+    monkeypatch.setenv("AIAND_REASONING", "off")  # send no reasoning setting at all
+    assert llm_config().reasoning == "off"
 
 
 def test_a_key_without_a_base_url_or_model_leaves_the_feature_off(tmp_path, monkeypatch):

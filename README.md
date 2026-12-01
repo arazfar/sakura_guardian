@@ -142,6 +142,11 @@ nothing.
   request, so no restart is needed to turn it on or off. Be aware of what this
   sends out: the five passages of the asking client's documents, and the
   question.
+- **Answers take seconds, not tens of seconds.** The model's own default is to
+  reason at "high" effort before writing; this project asks for `none`
+  (`AIAND_REASONING`) because the answer only has to rest on five short
+  passages. Set `low` or `high` for harder questions, or `off` to send no
+  reasoning setting at all.
 - After using this branch, the full version needs its knowledge base ingested
   again: both keep it in `knowledge/<client>.sqlite`, in different formats.
 - `EMBED_BACKEND=hash` works without the model (keyword-like matching only). Set

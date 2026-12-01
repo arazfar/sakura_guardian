@@ -31,10 +31,16 @@ from kb.models import Passage
 API_KEY_ENV = "AIAND_API_KEY"
 BASE_URL_ENV = "AIAND_BASE_URL"
 MODEL_ENV = "AIAND_MODEL"
+REASONING_ENV = "AIAND_REASONING"
 TIMEOUT_ENV = "AIAND_TIMEOUT"
 DOTENV_FILE = ".env"
 DEFAULT_BASE_URL = "https://api.aiand.com/v1"  # OpenAI-compatible: /chat/completions and /models
 DEFAULT_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"  # DeepSeek Flash
+# The model's own reasoning default is "high": it thinks for tens of seconds before
+# answering. An answer grounded in five short passages does not need that, so the
+# effort is asked down to "none"; set AIAND_REASONING to "low", "high", … to ask
+# harder, or to "off" to send no reasoning setting at all.
+DEFAULT_REASONING = "none"
 DEFAULT_TIMEOUT = 60.0
 
 SOURCE_NAMES = {"email": "メール", "minutes": "議事録", "chat": "チャット", "document": "文書"}
@@ -60,6 +66,7 @@ class LLMConfig:
     base_url: str
     api_key: str
     model: str
+    reasoning: str = DEFAULT_REASONING
     timeout: float = DEFAULT_TIMEOUT
 
 
@@ -86,10 +93,10 @@ def _dotenv(path: Path) -> dict[str, str]:
 def llm_config() -> LLMConfig | None:
     """The ai& settings, or None while the feature is off.
 
-    Only the key is required; the endpoint and the model fall back to the ai&
-    API's address and its DeepSeek Flash. Re-read on every call, so the
-    operator can turn the feature on or off by editing the environment or the
-    ``.env`` file, without restarting the server.
+    Only the key is required; the endpoint, the model and the reasoning effort
+    fall back to the ai& API's address, its DeepSeek Flash, and a quick answer.
+    Re-read on every call, so the operator can turn the feature on or off by
+    editing the environment or the ``.env`` file, without restarting the server.
     """
     file_values = _dotenv(Path.cwd() / DOTENV_FILE)
 
@@ -107,6 +114,7 @@ def llm_config() -> LLMConfig | None:
         base_url=pick(BASE_URL_ENV) or DEFAULT_BASE_URL,
         api_key=api_key,
         model=pick(MODEL_ENV) or DEFAULT_MODEL,
+        reasoning=pick(REASONING_ENV) or DEFAULT_REASONING,
         timeout=timeout,
     )
 
@@ -189,6 +197,7 @@ class Synthesizer:
 
     def __init__(self, config: LLMConfig) -> None:
         self._model = config.model
+        self._reasoning = config.reasoning
         # No retries: an unhappy API fails fast, and the page falls back to passages.
         self._client = OpenAI(
             base_url=config.base_url,
@@ -199,15 +208,18 @@ class Synthesizer:
 
     def synthesize(self, question: str, passages: Sequence[Passage]) -> Synthesis:
         try:
-            # Only model and messages are sent: JSON mode and temperature are not
-            # agreed with the ai& API yet, so nothing depends on them.
-            reply = self._client.chat.completions.create(
-                model=self._model,
-                messages=[
+            # Only model and messages are sent, plus the reasoning effort: JSON mode
+            # and temperature are not agreed with the ai& API yet, so nothing depends on them.
+            ask = {
+                "model": self._model,
+                "messages": [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": _user_prompt(question, passages)},
                 ],
-            )
+            }
+            if self._reasoning != "off":
+                ask["reasoning_effort"] = self._reasoning
+            reply = self._client.chat.completions.create(**ask)
         except OpenAIError as exc:
             raise SynthesisError(f"the ai& API did not answer: {exc}") from exc
         content = reply.choices[0].message.content if reply.choices else None

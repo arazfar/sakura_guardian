@@ -82,9 +82,11 @@ def test_the_model_is_shown_only_the_asking_clients_passages(harness, answers):
     assert HARBOR_ONLY in _prompt(answers.requests[1]) and ACME_ONLY not in _prompt(answers.requests[1])
     assert set(_doc_ids(acme.json()["citations"])) <= ACME_DOCS
     assert set(_doc_ids(harbor.json()["citations"])) <= HARBOR_DOCS
-    # The key and the model travel to the API as configured, and the system sets the rules.
+    # The key and the model travel to the API as configured, the system sets the rules,
+    # and the model is asked not to think at length before answering.
     assert answers.requests[0]["auth"] == "Bearer test-key-000"
     assert answers.requests[0]["payload"]["model"] == "stand-in-model"
+    assert answers.requests[0]["payload"]["reasoning_effort"] == "none"
     assert answers.requests[0]["payload"]["messages"][0]["role"] == "system"
     assert QUESTION in answers.requests[0]["payload"]["messages"][1]["content"]
 
