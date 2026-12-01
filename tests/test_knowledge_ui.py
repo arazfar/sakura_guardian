@@ -61,6 +61,15 @@ def test_the_token_goes_out_only_as_a_header_and_is_never_stored(harness):
     assert "token" not in script.split("new URLSearchParams(")[1].split(")")[0]  # not in the query string
 
 
+def test_stale_requests_cannot_replace_newer_role_or_token_results(harness):
+    script = _get(harness, "ui.js").text
+    assert "new AbortController()" in script
+    assert "signal: controller.signal" in script
+    assert script.count("sequence !== requestSequence") >= 3
+    assert 'tokenInput.addEventListener("input"' in script
+    assert 'questionInput.addEventListener("input", invalidatePendingRequest)' in script
+
+
 def test_only_the_page_files_are_served_and_the_api_is_not_shadowed(harness):
     assert _get(harness, "nope.js").status_code == 404
     assert _get(harness, "%2e%2e/api.py").status_code == 404

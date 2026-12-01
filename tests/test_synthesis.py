@@ -10,6 +10,8 @@ from kb.retrieve import Hit
 from sakura_guardian import synthesis
 from sakura_guardian.synthesis import (
     AIAND_MODEL,
+    GeneratedAnswer,
+    Statement,
     SynthesisError,
     answer_not_found,
     synthesize_answer,
@@ -47,7 +49,9 @@ def test_aiand_request_is_strict_and_answer_citations_are_server_scoped(monkeypa
             "text": "最新の納期は2027年3月1日です。",
             "citations": ["EMAIL#001", "NOT-RETRIEVED", "EMAIL#001"],
         },
-        "decisions": [],
+        "decisions": [
+            {"text": "根拠のない決定です。", "citations": ["NOT-RETRIEVED"]}
+        ],
         "cautions": [],
         "next_actions": [
             {"text": "関係者へ共有します。", "citations": ["EMAIL#001"]}
@@ -72,6 +76,7 @@ def test_aiand_request_is_strict_and_answer_citations_are_server_scoped(monkeypa
     answer = synthesize_answer("最新の納期は？", "営業", hits)
 
     assert answer.answer.citations == ["EMAIL#001"]
+    assert answer.decisions == []  # unsupported statements are dropped, not displayed
     assert answer.next_actions[0].citations == ["EMAIL#001"]
     request = captured["request"]
     assert request.full_url == "https://api.aiand.com/v1/chat/completions"
@@ -121,6 +126,29 @@ def test_invalid_provider_json_is_rejected(monkeypatch):
     )
     with pytest.raises(SynthesisError, match="invalid response"):
         synthesize_answer("納期は？", "営業", [_hit("EMAIL#001", "2026-11-18", "納期")])
+
+
+def test_primary_answer_without_real_evidence_is_rejected():
+    generated = GeneratedAnswer(
+        answer=Statement(text="値引き率は15%です。", citations=["NOT-RETRIEVED"]),
+        decisions=[],
+        cautions=[],
+        next_actions=[],
+    )
+    with pytest.raises(SynthesisError, match="unsupported answer"):
+        generated.retain_known_citations({"EMAIL#001"})
+
+
+def test_explicit_not_found_is_allowed_only_without_supporting_sections():
+    generated = GeneratedAnswer(
+        answer=Statement(text=answer_not_found().answer.text, citations=[]),
+        decisions=[],
+        cautions=[Statement(text="無根拠の注意です。", citations=[])],
+        next_actions=[],
+    )
+    answer = generated.retain_known_citations({"EMAIL#001"})
+    assert answer.answer.citations == []
+    assert answer.decisions == answer.cautions == answer.next_actions == []
 
 
 def test_no_evidence_has_a_deterministic_empty_answer():

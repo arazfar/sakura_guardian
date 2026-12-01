@@ -14,6 +14,7 @@ from kb.retrieve import Hit
 
 AIAND_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"
 AIAND_BASE_URL = "https://api.aiand.com/v1"
+NOT_FOUND_TEXT = "提供された資料では確認できません。"
 
 
 class SynthesisError(RuntimeError):
@@ -44,11 +45,23 @@ class GeneratedAnswer(BaseModel):
         yield from self.next_actions
 
     def retain_known_citations(self, known: set[str]) -> "GeneratedAnswer":
+        answer = self.answer.with_known_citations(known)
+        if not answer.citations:
+            if answer.text.strip() != NOT_FOUND_TEXT:
+                raise SynthesisError("The answer provider returned an unsupported answer")
+            return answer_not_found()
+
+        def supported(statements: list[Statement]) -> list[Statement]:
+            grounded = [statement.with_known_citations(known) for statement in statements]
+            # An uncited supporting statement is not safe to keep merely because
+            # the primary answer itself has evidence.
+            return [statement for statement in grounded if statement.citations]
+
         return GeneratedAnswer(
-            answer=self.answer.with_known_citations(known),
-            decisions=[s.with_known_citations(known) for s in self.decisions],
-            cautions=[s.with_known_citations(known) for s in self.cautions],
-            next_actions=[s.with_known_citations(known) for s in self.next_actions],
+            answer=answer,
+            decisions=supported(self.decisions),
+            cautions=supported(self.cautions),
+            next_actions=supported(self.next_actions),
         )
 
 
@@ -167,15 +180,15 @@ def synthesize_answer(question: str, role: str, hits: list[Hit]) -> GeneratedAns
     except (KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
         raise SynthesisError("The answer provider returned an invalid response") from exc
 
-    # The graph is authoritative for source metadata. Never render a citation
-    # invented by the model, even if its text otherwise looks plausible.
+    # The graph is authoritative for source metadata. Unknown IDs are removed,
+    # and any statement left without evidence is rejected or dropped as well.
     return answer.retain_known_citations(known)
 
 
 def answer_not_found() -> GeneratedAnswer:
     """Do not spend a generation call when role-filtered retrieval found nothing."""
     return GeneratedAnswer(
-        answer=Statement(text="提供された資料では確認できません。", citations=[]),
+        answer=Statement(text=NOT_FOUND_TEXT, citations=[]),
         decisions=[],
         cautions=[],
         next_actions=[],

@@ -111,8 +111,8 @@ the knowledge graphs and use the same configuration for ingestion and serving.
 ## Read APIs
 
 - `POST /knowledge/answer` with `{"question": "...", "role": "営業"}` retrieves
-  16 role-filtered candidates, asks DeepSeek for strict JSON, filters citation
-  IDs to the supplied evidence, and returns only cited sources. `Cache-Control`
+  16 role-filtered candidates, asks DeepSeek for strict JSON, rejects or removes
+  statements without supplied evidence, and returns only cited sources. `Cache-Control`
   is `no-store`; questions stay out of URLs.
 - `GET /knowledge/search?q=...&role=...&k=8` exposes the reviewed hybrid retrieval
   path for diagnostics (`k` is capped at 25). The static debug page remains at

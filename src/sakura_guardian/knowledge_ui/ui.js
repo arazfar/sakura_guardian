@@ -17,6 +17,15 @@ const questionInput = document.getElementById("q");
 const searchButton = document.getElementById("search");
 const status = document.getElementById("status");
 const results = document.getElementById("results");
+let requestSequence = 0;
+let activeController = null;
+
+function invalidatePendingRequest() {
+  requestSequence += 1;
+  activeController?.abort();
+  activeController = null;
+  searchButton.disabled = false;
+}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -64,6 +73,12 @@ function passage(hit, position) {
 }
 
 async function search() {
+  activeController?.abort();
+  const controller = new AbortController();
+  activeController = controller;
+  const sequence = ++requestSequence;
+  searchButton.disabled = false;
+
   const token = tokenInput.value.trim();
   const question = questionInput.value.trim();
   const role = form.elements.role.value;
@@ -83,25 +98,36 @@ async function search() {
   say("Searching…");
   searchButton.disabled = true;
   const started = performance.now();
-  let response;
+  let payload;
   try {
-    response = await fetch("/knowledge/search?" + params, {
+    const response = await fetch("/knowledge/search?" + params, {
       headers: { Authorization: "Bearer " + token },
       cache: "no-store",
+      signal: controller.signal,
     });
+    if (sequence !== requestSequence) return;
+    if (!response.ok) {
+      say(PROBLEMS[response.status] || "The server answered " + response.status + ".", true);
+      return;
+    }
+    payload = await response.json();
+    if (sequence !== requestSequence) return;
   } catch (error) {
+    if (error.name === "AbortError" || sequence !== requestSequence) return;
     say("The request could not be sent. Check that the server is running and the token has no stray characters.", true);
     return;
   } finally {
-    searchButton.disabled = false;
+    if (sequence === requestSequence) {
+      searchButton.disabled = false;
+      activeController = null;
+    }
   }
   const elapsed = Math.round(performance.now() - started);
-
-  if (!response.ok) {
-    say(PROBLEMS[response.status] || "The server answered " + response.status + ".", true);
+  if (!payload || !Array.isArray(payload.results)) {
+    say("The server returned an unexpected response.", true);
     return;
   }
-  const hits = (await response.json()).results;
+  const hits = payload.results;
   if (hits.length === 0) {
     say("No passage " + role + " can read matches this question. Try another role or another question.");
     return;
@@ -128,3 +154,12 @@ for (const radio of form.elements.role) {
     if (questionInput.value.trim() && tokenInput.value.trim()) search();
   });
 }
+
+// Editing either input invalidates in-flight work immediately. Token edits also
+// remove old evidence so it cannot be mistaken for the new token's workspace.
+tokenInput.addEventListener("input", () => {
+  invalidatePendingRequest();
+  results.replaceChildren();
+  say("Search again with the updated token.");
+});
+questionInput.addEventListener("input", invalidatePendingRequest);

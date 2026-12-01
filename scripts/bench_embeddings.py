@@ -8,7 +8,7 @@ Per model: recall@1 / recall@3 / MRR split by query language, passages per
 second, single-query latency after warm-up, cold load time, on-disk size,
 resident memory growth and the share of passages that exceed the token limit.
 
-The built-in query set is written for ``tests/fixtures/corpus``. For another
+The built-in query set is written for the packaged Acme demo corpus. For another
 corpus pass ``--queries`` with a JSON list of
 ``{"lang": "ja"|"en", "q": "...", "expect": [["DOC-ID", "substring"], ...]}``;
 a query is answered at rank r when the r-th chunk comes from one of the listed
@@ -41,7 +41,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from kb.embedder import DEFAULT_MODEL, MODEL_SPECS, HashEmbedder, OnnxEmbedder  # noqa: E402
+from sakura_guardian.config import DEMO_CORPUS_ROOT  # noqa: E402
 
+DEFAULT_CORPUS = DEMO_CORPUS_ROOT / "acme"
 MAX_CHARS = 500
 
 # (lang, question, [(doc_id, substring of the passage that answers it), ...])
@@ -279,7 +281,7 @@ def _print_table(results: list[dict], n_passages: int, chunker: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--corpus", type=Path, default=REPO / "tests" / "fixtures" / "corpus")
+    parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--models", default=DEFAULT_MODEL, help="comma-separated model ids, 'hash', or 'all'")
     parser.add_argument("--queries", type=Path, help="JSON query set (default: built-in fixture queries)")
     parser.add_argument("--chunker", choices=("auto", "kb", "fallback", "sentences"), default="auto")
